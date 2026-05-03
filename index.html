@@ -1,0 +1,1821 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>BizCore — Smart Business Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600;700;800&family=DM+Sans:ital,wght@0,300;0,400;0,500;0,600;1,400&display=swap" rel="stylesheet"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<!-- Firebase -->
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+import { getFirestore, doc, setDoc, getDoc, collection, addDoc, getDocs, deleteDoc, updateDoc, query, orderBy, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyATvEQbo_gEIUM_YeAAu4Q1dEbVMkldVOI",
+  authDomain: "quantum-neural-link.firebaseapp.com",
+  projectId: "quantum-neural-link",
+  storageBucket: "quantum-neural-link.firebasestorage.app",
+  messagingSenderId: "159610073495",
+  appId: "1:159610073495:web:2b55de17ce1ac2810cd4d2",
+  measurementId: "G-M1ZBFF2VPC"
+};
+
+let app, auth, db, currentUser, businessName = "My Business";
+
+try {
+  if (firebaseConfig.apiKey) {
+    app = initializeApp(firebaseConfig);
+    auth = getAuth(app);
+    db = getFirestore(app);
+    onAuthStateChanged(auth, async (user) => {
+      if (user) {
+        currentUser = user;
+        const snap = await getDoc(doc(db, "users", user.uid));
+        if (snap.exists() && snap.data().businessName) {
+          businessName = snap.data().businessName;
+          showApp();
+        } else {
+          showBusinessSetup();
+        }
+      } else {
+        currentUser = null;
+        showLanding();
+      }
+    });
+  } else {
+    console.warn("Firebase not configured — running in demo mode.");
+    window.DEMO_MODE = true;
+    showLanding();
+  }
+} catch(e) {
+  window.DEMO_MODE = true;
+  showLanding();
+}
+
+window.firebaseAuth = {
+  login: async (email, pass) => {
+    if (window.DEMO_MODE) { currentUser = {uid:"demo", email}; businessName = localStorage.getItem("bizName")||"Demo Business"; showApp(); return; }
+    await signInWithEmailAndPassword(auth, email, pass);
+  },
+  signup: async (email, pass) => {
+    if (window.DEMO_MODE) { currentUser = {uid:"demo", email}; showBusinessSetup(); return; }
+    await createUserWithEmailAndPassword(auth, email, pass);
+  },
+  googleLogin: async () => {
+    if (window.DEMO_MODE) { currentUser = {uid:"demo", email:"demo@example.com"}; businessName = localStorage.getItem("bizName")||"Demo Business"; showApp(); return; }
+    const provider = new GoogleAuthProvider();
+    await signInWithPopup(auth, provider);
+  },
+  logout: async () => {
+    if (window.DEMO_MODE) { currentUser = null; showLanding(); return; }
+    await signOut(auth);
+  },
+  saveBusinessName: async (name) => {
+    businessName = name;
+    localStorage.setItem("bizName", name);
+    if (!window.DEMO_MODE && currentUser) {
+      await setDoc(doc(db, "users", currentUser.uid), { businessName: name }, { merge: true });
+    }
+    showApp();
+  },
+  addBooking: async (data) => {
+    data.createdAt = window.DEMO_MODE ? new Date().toISOString() : serverTimestamp();
+    if (window.DEMO_MODE) { const id = Date.now().toString(); demoStore.bookings.push({id, ...data}); return id; }
+    const ref = await addDoc(collection(db, "users", currentUser.uid, "bookings"), data);
+    return ref.id;
+  },
+  getBookings: async () => {
+    if (window.DEMO_MODE) return demoStore.bookings;
+    const q = query(collection(db, "users", currentUser.uid, "bookings"), orderBy("createdAt","desc"));
+    const snap = await getDocs(q);
+    return snap.docs.map(d=>({id:d.id,...d.data()}));
+  },
+  deleteBooking: async (id) => {
+    if (window.DEMO_MODE) { demoStore.bookings = demoStore.bookings.filter(b=>b.id!==id); return; }
+    await deleteDoc(doc(db, "users", currentUser.uid, "bookings", id));
+  },
+  addCustomer: async (data) => {
+    data.createdAt = window.DEMO_MODE ? new Date().toISOString() : serverTimestamp();
+    if (window.DEMO_MODE) { const id = Date.now().toString(); demoStore.customers.push({id,...data}); return id; }
+    const ref = await addDoc(collection(db, "users", currentUser.uid, "customers"), data);
+    return ref.id;
+  },
+  getCustomers: async () => {
+    if (window.DEMO_MODE) return demoStore.customers;
+    const snap = await getDocs(collection(db, "users", currentUser.uid, "customers"));
+    return snap.docs.map(d=>({id:d.id,...d.data()}));
+  },
+  deleteCustomer: async (id) => {
+    if (window.DEMO_MODE) { demoStore.customers = demoStore.customers.filter(c=>c.id!==id); return; }
+    await deleteDoc(doc(db, "users", currentUser.uid, "customers", id));
+  },
+  addEvent: async (data) => {
+    data.createdAt = window.DEMO_MODE ? new Date().toISOString() : serverTimestamp();
+    if (window.DEMO_MODE) { const id = Date.now().toString(); demoStore.events.push({id,...data}); return id; }
+    const ref = await addDoc(collection(db, "users", currentUser.uid, "events"), data);
+    return ref.id;
+  },
+  getEvents: async () => {
+    if (window.DEMO_MODE) return demoStore.events;
+    const snap = await getDocs(collection(db, "users", currentUser.uid, "events"));
+    return snap.docs.map(d=>({id:d.id,...d.data()}));
+  },
+  deleteEvent: async (id) => {
+    if (window.DEMO_MODE) { demoStore.events = demoStore.events.filter(e=>e.id!==id); return; }
+    await deleteDoc(doc(db, "users", currentUser.uid, "events", id));
+  },
+  updateBusinessName: async (name) => {
+    businessName = name;
+    localStorage.setItem("bizName", name);
+    if (!window.DEMO_MODE && currentUser) {
+      await setDoc(doc(db, "users", currentUser.uid), { businessName: name }, { merge: true });
+    }
+    document.querySelectorAll(".biz-name-display").forEach(el=>el.textContent=name);
+  }
+};
+
+const demoStore = {
+  bookings: [
+    {id:"b1", customerName:"Alice Johnson", service:"Consultation", date:"2026-05-10", time:"10:00", status:"confirmed", createdAt: new Date().toISOString()},
+    {id:"b2", customerName:"Bob Smith", service:"Workshop", date:"2026-05-12", time:"14:00", status:"pending", createdAt: new Date().toISOString()},
+    {id:"b3", customerName:"Carol White", service:"Strategy Session", date:"2026-05-15", time:"09:00", status:"confirmed", createdAt: new Date().toISOString()},
+  ],
+  customers: [
+    {id:"c1", name:"Alice Johnson", contact:"alice@email.com", phone:"+1-555-0101", notes:"VIP client, prefers morning slots", createdAt: new Date().toISOString()},
+    {id:"c2", name:"Bob Smith", contact:"bob@email.com", phone:"+1-555-0102", notes:"Interested in monthly retainer", createdAt: new Date().toISOString()},
+    {id:"c3", name:"Carol White", contact:"carol@email.com", phone:"+1-555-0103", notes:"Referred by Bob", createdAt: new Date().toISOString()},
+    {id:"c4", name:"David Lee", contact:"david@email.com", phone:"+1-555-0104", notes:"New lead, needs follow-up", createdAt: new Date().toISOString()},
+  ],
+  events: [
+    {id:"e1", title:"Team Meeting", date:"2026-05-05", time:"09:00", description:"Weekly sync"},
+    {id:"e2", title:"Client Pitch", date:"2026-05-08", time:"14:30", description:"Present Q2 strategy"},
+    {id:"e3", title:"Workshop", date:"2026-05-12", time:"10:00", description:"Leadership development"},
+  ]
+};
+
+window._getCurrentUser = () => currentUser;
+window._getBusinessName = () => businessName || localStorage.getItem("bizName") || "My Business";
+</script>
+<style>
+:root {
+  --bg: #f5f6fa;
+  --surface: #ffffff;
+  --surface2: #f0f2f8;
+  --border: #e2e6f0;
+  --text: #1a1d2e;
+  --text2: #5a6080;
+  --text3: #8892b0;
+  --accent: #4f7ef8;
+  --accent2: #7c5cbf;
+  --accent3: #22c9a0;
+  --accent-soft: rgba(79,126,248,0.1);
+  --danger: #f05252;
+  --warn: #f59e0b;
+  --success: #10b981;
+  --sidebar-w: 240px;
+  --header-h: 60px;
+  --radius: 14px;
+  --radius-sm: 8px;
+  --shadow: 0 4px 24px rgba(0,0,0,0.08);
+  --shadow-sm: 0 2px 8px rgba(0,0,0,0.06);
+  --font: 'DM Sans', sans-serif;
+  --font-display: 'Sora', sans-serif;
+  --transition: 0.22s cubic-bezier(.4,0,.2,1);
+}
+[data-theme="dark"] {
+  --bg: #0f1117;
+  --surface: #1a1d2e;
+  --surface2: #242838;
+  --border: #2d3250;
+  --text: #e8eaf6;
+  --text2: #8892b0;
+  --text3: #5a6080;
+  --accent-soft: rgba(79,126,248,0.15);
+  --shadow: 0 4px 24px rgba(0,0,0,0.3);
+  --shadow-sm: 0 2px 8px rgba(0,0,0,0.2);
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{font-family:var(--font);background:var(--bg);color:var(--text);min-height:100vh;transition:background var(--transition),color var(--transition);font-size:15px;line-height:1.6}
+img{max-width:100%}
+button{cursor:pointer;font-family:var(--font)}
+input,textarea,select{font-family:var(--font)}
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--border);border-radius:99px}
+
+/* ===== UTILITIES ===== */
+.hidden{display:none!important}
+.flex{display:flex}.grid{display:grid}
+.items-center{align-items:center}.justify-between{justify-content:space-between}.justify-center{justify-content:center}
+.gap-1{gap:8px}.gap-2{gap:12px}.gap-3{gap:16px}.gap-4{gap:24px}
+.flex-col{flex-direction:column}
+.mt-1{margin-top:8px}.mt-2{margin-top:12px}.mt-3{margin-top:16px}.mt-4{margin-top:24px}
+.mb-1{margin-bottom:8px}.mb-2{margin-bottom:12px}.mb-3{margin-bottom:16px}
+.fw-600{font-weight:600}.fw-700{font-weight:700}
+.text-sm{font-size:13px}.text-xs{font-size:11px}.text-lg{font-size:18px}.text-xl{font-size:22px}
+.text-muted{color:var(--text2)}
+.w-100{width:100%}
+.rounded{border-radius:var(--radius)}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;box-shadow:var(--shadow-sm);transition:background var(--transition),border-color var(--transition)}
+.badge{display:inline-flex;align-items:center;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:600}
+.badge-success{background:rgba(16,185,129,0.12);color:#10b981}
+.badge-warn{background:rgba(245,158,11,0.12);color:#f59e0b}
+.badge-danger{background:rgba(240,82,82,0.12);color:#f05252}
+.badge-blue{background:rgba(79,126,248,0.12);color:#4f7ef8}
+
+/* ===== BUTTONS ===== */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 20px;border-radius:var(--radius-sm);font-weight:600;font-size:14px;border:none;transition:all var(--transition);white-space:nowrap}
+.btn-primary{background:var(--accent);color:#fff}
+.btn-primary:hover{background:#3d6be0;transform:translateY(-1px);box-shadow:0 6px 20px rgba(79,126,248,0.35)}
+.btn-outline{background:transparent;color:var(--text);border:1.5px solid var(--border)}
+.btn-outline:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.btn-ghost{background:transparent;color:var(--text2);border:none;padding:8px 12px}
+.btn-ghost:hover{background:var(--surface2);color:var(--text)}
+.btn-danger{background:var(--danger);color:#fff}
+.btn-danger:hover{opacity:0.85}
+.btn-sm{padding:7px 14px;font-size:13px}
+.btn-lg{padding:13px 28px;font-size:16px}
+.btn-icon{padding:8px;border-radius:8px;border:none;background:var(--surface2);color:var(--text2)}
+.btn-icon:hover{background:var(--border);color:var(--text)}
+.btn-google{background:var(--surface);color:var(--text);border:1.5px solid var(--border);display:flex;align-items:center;gap:10px;width:100%;justify-content:center;padding:11px 20px;border-radius:var(--radius-sm);font-weight:600;font-size:14px;transition:all var(--transition)}
+.btn-google:hover{border-color:var(--accent);background:var(--accent-soft)}
+
+/* ===== FORMS ===== */
+.form-group{display:flex;flex-direction:column;gap:6px}
+.form-group label{font-size:13px;font-weight:600;color:var(--text2)}
+.form-control{background:var(--surface2);border:1.5px solid var(--border);border-radius:var(--radius-sm);padding:10px 14px;color:var(--text);font-size:14px;transition:border-color var(--transition);outline:none}
+.form-control:focus{border-color:var(--accent)}
+.form-control::placeholder{color:var(--text3)}
+textarea.form-control{resize:vertical;min-height:80px}
+
+/* ===== LANDING PAGE ===== */
+#landing-page{display:none}
+#landing-page.active{display:block}
+
+.landing-nav{position:fixed;top:0;left:0;right:0;z-index:1000;padding:0 24px;height:64px;display:flex;align-items:center;justify-content:space-between;backdrop-filter:blur(16px);background:rgba(255,255,255,0.85);border-bottom:1px solid var(--border);transition:background var(--transition)}
+[data-theme="dark"] .landing-nav{background:rgba(15,17,23,0.85)}
+.landing-nav-logo{font-family:var(--font-display);font-weight:800;font-size:20px;color:var(--accent);letter-spacing:-0.5px}
+.landing-nav-logo span{color:var(--text)}
+.landing-nav-actions{display:flex;align-items:center;gap:12px}
+
+.hero{min-height:100vh;display:flex;align-items:center;justify-content:center;text-align:center;padding:80px 24px 60px;position:relative;overflow:hidden}
+.hero-bg{position:absolute;inset:0;background:radial-gradient(ellipse 80% 60% at 50% -10%,rgba(79,126,248,0.12) 0%,transparent 70%),radial-gradient(ellipse 60% 40% at 80% 80%,rgba(124,92,191,0.08) 0%,transparent 70%);pointer-events:none}
+[data-theme="dark"] .hero-bg{background:radial-gradient(ellipse 80% 60% at 50% -10%,rgba(79,126,248,0.2) 0%,transparent 70%),radial-gradient(ellipse 60% 40% at 80% 80%,rgba(124,92,191,0.15) 0%,transparent 70%)}
+.hero-content{max-width:780px;position:relative;z-index:1}
+.hero-tag{display:inline-flex;align-items:center;gap:8px;background:var(--accent-soft);border:1px solid rgba(79,126,248,0.2);border-radius:99px;padding:6px 16px;font-size:13px;font-weight:600;color:var(--accent);margin-bottom:24px}
+.hero h1{font-family:var(--font-display);font-size:clamp(36px,6vw,68px);font-weight:800;line-height:1.1;letter-spacing:-2px;color:var(--text);margin-bottom:20px}
+.hero h1 .grad{background:linear-gradient(135deg,#4f7ef8,#7c5cbf);background-clip:text;-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.hero-sub{font-size:clamp(16px,2.5vw,20px);color:var(--text2);max-width:560px;margin:0 auto 36px;font-weight:400}
+.hero-ctas{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+.hero-scroll-hint{margin-top:56px;color:var(--text3);font-size:13px;display:flex;flex-direction:column;align-items:center;gap:8px}
+.scroll-dot{width:6px;height:6px;background:var(--accent);border-radius:50%;animation:scrollBob 1.6s ease-in-out infinite}
+@keyframes scrollBob{0%,100%{transform:translateY(0)}50%{transform:translateY(8px)}}
+
+.landing-section{padding:80px 24px;max-width:1100px;margin:0 auto}
+.section-tag{display:inline-block;background:var(--accent-soft);color:var(--accent);border-radius:99px;padding:4px 14px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:14px}
+.section-title{font-family:var(--font-display);font-size:clamp(26px,4vw,42px);font-weight:800;line-height:1.2;letter-spacing:-1px;margin-bottom:14px}
+.section-sub{font-size:17px;color:var(--text2);max-width:540px;line-height:1.7}
+
+/* Problem section */
+.problem-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:40px}
+.problem-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:24px;transition:all var(--transition)}
+.problem-card:hover{transform:translateY(-3px);box-shadow:var(--shadow)}
+.problem-icon{width:44px;height:44px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:22px;margin-bottom:14px}
+
+/* Feature grid */
+.features-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px;margin-top:40px}
+.feature-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:28px;transition:all var(--transition);position:relative;overflow:hidden}
+.feature-card::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,var(--accent),var(--accent2));opacity:0;transition:opacity var(--transition)}
+.feature-card:hover{transform:translateY(-4px);box-shadow:var(--shadow)}
+.feature-card:hover::before{opacity:1}
+.feature-icon{width:48px;height:48px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:24px;margin-bottom:16px}
+.feature-card h3{font-family:var(--font-display);font-weight:700;font-size:17px;margin-bottom:8px}
+.feature-card p{color:var(--text2);font-size:14px;line-height:1.6}
+
+/* How it works */
+.steps-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:24px;margin-top:40px;position:relative}
+.step-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:32px 24px;text-align:center;transition:all var(--transition)}
+.step-num{width:52px;height:52px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;font-family:var(--font-display);font-weight:800;font-size:20px;display:flex;align-items:center;justify-content:center;margin:0 auto 20px}
+.step-card h3{font-family:var(--font-display);font-weight:700;font-size:18px;margin-bottom:8px}
+
+/* AI section */
+.ai-section{background:linear-gradient(135deg,#1a1d2e 0%,#242842 100%);border-radius:24px;padding:60px;color:#fff;text-align:center;margin:0 24px;max-width:1052px;margin-left:auto;margin-right:auto}
+.ai-section .section-title{color:#fff}
+.ai-section .section-sub{color:rgba(255,255,255,0.7)}
+.ai-features-inline{display:flex;gap:24px;justify-content:center;flex-wrap:wrap;margin-top:36px}
+.ai-feat{background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.12);border-radius:12px;padding:16px 24px;font-size:14px;font-weight:500;color:rgba(255,255,255,0.9);display:flex;align-items:center;gap:10px}
+
+/* Testimonials */
+.testimonials-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:20px;margin-top:40px}
+.testimonial-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:28px;transition:all var(--transition)}
+.testimonial-card:hover{box-shadow:var(--shadow)}
+.stars{color:#f59e0b;font-size:16px;margin-bottom:14px}
+.testimonial-card p{color:var(--text2);font-size:15px;line-height:1.7;font-style:italic;margin-bottom:20px}
+.testimonial-author{display:flex;align-items:center;gap:12px}
+.author-avatar{width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;color:#fff}
+
+/* CTA section */
+.final-cta{background:linear-gradient(135deg,var(--accent),var(--accent2));border-radius:24px;padding:64px 40px;text-align:center;color:#fff;margin:0 24px 80px;max-width:1052px;margin-left:auto;margin-right:auto}
+.final-cta h2{font-family:var(--font-display);font-size:clamp(28px,4vw,44px);font-weight:800;letter-spacing:-1px;margin-bottom:16px}
+.final-cta p{font-size:18px;opacity:0.85;margin-bottom:32px}
+.landing-footer{text-align:center;padding:32px;color:var(--text3);font-size:13px;border-top:1px solid var(--border)}
+
+/* ===== AUTH MODALS ===== */
+.modal-overlay{position:fixed;inset:0;z-index:2000;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,0.4);backdrop-filter:blur(4px);padding:16px}
+.modal-overlay.active{display:flex;animation:fadeIn 0.2s ease}
+.modal{background:var(--surface);border-radius:20px;padding:36px;width:100%;max-width:420px;box-shadow:0 20px 60px rgba(0,0,0,0.2);position:relative;animation:slideUp 0.3s ease}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+@keyframes slideUp{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}
+.modal-close{position:absolute;top:16px;right:16px;width:32px;height:32px;border-radius:50%;border:none;background:var(--surface2);color:var(--text2);font-size:18px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.modal-close:hover{background:var(--border)}
+.modal-title{font-family:var(--font-display);font-size:24px;font-weight:800;margin-bottom:6px}
+.modal-sub{color:var(--text2);font-size:14px;margin-bottom:28px}
+.form-stack{display:flex;flex-direction:column;gap:16px}
+.form-divider{text-align:center;color:var(--text3);font-size:13px;position:relative;margin:4px 0}
+.form-divider::before,.form-divider::after{content:'';position:absolute;top:50%;width:42%;height:1px;background:var(--border)}
+.form-divider::before{left:0}.form-divider::after{right:0}
+.auth-toggle{text-align:center;font-size:14px;color:var(--text2);margin-top:16px}
+.auth-toggle a{color:var(--accent);cursor:pointer;font-weight:600}
+.auth-toggle a:hover{text-decoration:underline}
+.error-msg{background:rgba(240,82,82,0.1);border:1px solid rgba(240,82,82,0.2);border-radius:8px;padding:10px 14px;font-size:13px;color:var(--danger);display:none}
+.error-msg.show{display:block}
+
+/* ===== BUSINESS SETUP SCREEN ===== */
+#setup-screen{position:fixed;inset:0;z-index:3000;background:var(--bg);display:none;align-items:center;justify-content:center;padding:24px}
+#setup-screen.active{display:flex}
+.setup-box{background:var(--surface);border-radius:24px;padding:48px 40px;width:100%;max-width:480px;text-align:center;box-shadow:var(--shadow)}
+.setup-icon{font-size:48px;margin-bottom:20px}
+.setup-box h2{font-family:var(--font-display);font-size:28px;font-weight:800;margin-bottom:8px}
+.setup-box p{color:var(--text2);margin-bottom:28px}
+
+/* ===== APP LAYOUT ===== */
+#app{display:none}
+#app.active{display:flex;flex-direction:column;min-height:100vh}
+
+.app-header{position:fixed;top:0;left:0;right:0;height:var(--header-h);z-index:100;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 20px;gap:16px;transition:background var(--transition),border-color var(--transition)}
+.app-header-left{display:flex;align-items:center;gap:12px}
+.menu-toggle{width:36px;height:36px;border-radius:8px;border:none;background:var(--surface2);color:var(--text2);display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:18px}
+.menu-toggle:hover{background:var(--border)}
+.app-logo{font-family:var(--font-display);font-weight:800;font-size:18px;color:var(--accent)}
+.app-header-center{flex:1;display:flex;align-items:center;justify-content:center}
+.app-header-right{display:flex;align-items:center;gap:10px}
+.header-biz{font-size:13px;font-weight:600;color:var(--text);background:var(--surface2);padding:5px 12px;border-radius:8px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.avatar-btn{width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;font-weight:700;font-size:14px;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.theme-toggle{width:36px;height:36px;border-radius:8px;border:none;background:var(--surface2);color:var(--text2);display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:18px;transition:all var(--transition)}
+.theme-toggle:hover{background:var(--border);color:var(--text)}
+
+.sidebar{position:fixed;top:var(--header-h);left:0;bottom:0;width:var(--sidebar-w);background:var(--surface);border-right:1px solid var(--border);overflow-y:auto;z-index:90;transform:translateX(-100%);transition:transform var(--transition);padding-bottom:24px}
+.sidebar.open{transform:translateX(0)}
+@media(min-width:900px){
+  .sidebar{transform:translateX(0)}
+  .app-main{margin-left:var(--sidebar-w)}
+  .menu-toggle{display:none}
+  .sidebar-overlay{display:none!important}
+}
+.sidebar-overlay{position:fixed;inset:0;top:var(--header-h);background:rgba(0,0,0,0.4);z-index:89;display:none}
+.sidebar-overlay.show{display:block}
+.sidebar-section{padding:16px 12px 6px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.8px;color:var(--text3)}
+.nav-item{display:flex;align-items:center;gap:12px;padding:10px 16px;border-radius:10px;margin:2px 8px;cursor:pointer;transition:all var(--transition);color:var(--text2);font-weight:500;font-size:14px}
+.nav-item:hover{background:var(--surface2);color:var(--text)}
+.nav-item.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.nav-item .nav-icon{font-size:18px;min-width:22px;text-align:center}
+.nav-item .nav-badge{margin-left:auto;background:var(--accent);color:#fff;border-radius:99px;font-size:11px;font-weight:700;padding:1px 7px}
+
+.app-main{margin-top:var(--header-h);flex:1;padding:24px;min-height:calc(100vh - var(--header-h));transition:margin var(--transition)}
+.page-view{display:none;animation:fadeIn 0.25s ease}
+.page-view.active{display:block}
+
+/* ===== PAGE HEADER ===== */
+.page-header{margin-bottom:24px}
+.page-title{font-family:var(--font-display);font-size:clamp(22px,3vw,28px);font-weight:800;letter-spacing:-0.5px}
+.page-subtitle{color:var(--text2);font-size:14px;margin-top:4px}
+
+/* ===== DASHBOARD ===== */
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;margin-bottom:24px}
+.kpi-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;transition:all var(--transition)}
+.kpi-card:hover{transform:translateY(-2px);box-shadow:var(--shadow)}
+.kpi-label{font-size:12px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:0.4px;margin-bottom:8px}
+.kpi-val{font-family:var(--font-display);font-size:32px;font-weight:800;color:var(--text);line-height:1}
+.kpi-change{font-size:12px;font-weight:600;margin-top:6px;display:flex;align-items:center;gap:4px}
+.kpi-up{color:var(--success)}.kpi-down{color:var(--danger)}
+.kpi-icon{width:42px;height:42px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:20px;margin-bottom:12px}
+
+.charts-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:20px;margin-bottom:24px}
+.chart-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px}
+.chart-title{font-weight:700;font-size:15px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center}
+
+.upcoming-list{display:flex;flex-direction:column;gap:10px}
+.upcoming-item{background:var(--surface2);border-radius:10px;padding:12px 16px;display:flex;align-items:center;gap:12px;border-left:3px solid var(--accent)}
+.upcoming-dot{width:8px;height:8px;border-radius:50%;background:var(--accent);flex-shrink:0}
+
+/* ===== BOOKINGS ===== */
+.booking-form-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:24px;margin-bottom:24px}
+.bookings-list{display:flex;flex-direction:column;gap:12px}
+.booking-item{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px 20px;display:flex;align-items:center;gap:16px;transition:all var(--transition)}
+.booking-item:hover{box-shadow:var(--shadow-sm)}
+.booking-info{flex:1}
+.booking-name{font-weight:700;font-size:15px}
+.booking-meta{font-size:13px;color:var(--text2);margin-top:2px}
+.booking-actions{display:flex;gap:8px;flex-shrink:0}
+
+/* ===== CALENDAR ===== */
+.cal-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}
+.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.cal-day-label{text-align:center;font-size:12px;font-weight:600;color:var(--text2);padding:8px 0}
+.cal-day{min-height:72px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px 8px;font-size:13px;cursor:pointer;transition:all var(--transition);position:relative}
+.cal-day:hover{border-color:var(--accent);background:var(--accent-soft)}
+.cal-day.today{border-color:var(--accent);background:var(--accent-soft)}
+.cal-day.other-month{opacity:0.4}
+.cal-day.selected{background:var(--accent);color:#fff;border-color:var(--accent)}
+.cal-day .day-num{font-weight:700}
+.cal-event-dot{width:6px;height:6px;background:var(--accent2);border-radius:50%;margin-top:4px}
+.cal-events-panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;margin-top:20px}
+
+/* ===== CUSTOMERS ===== */
+.search-bar{background:var(--surface);border:1.5px solid var(--border);border-radius:var(--radius-sm);padding:10px 16px;display:flex;align-items:center;gap:10px;margin-bottom:20px;transition:border-color var(--transition)}
+.search-bar:focus-within{border-color:var(--accent)}
+.search-bar input{border:none;background:none;outline:none;flex:1;color:var(--text);font-size:14px}
+.customers-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}
+.customer-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;transition:all var(--transition)}
+.customer-card:hover{box-shadow:var(--shadow)}
+.customer-avatar{width:44px;height:44px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;font-weight:700;font-size:18px;display:flex;align-items:center;justify-content:center;margin-bottom:12px}
+.customer-name{font-weight:700;font-size:15px;margin-bottom:4px}
+.customer-contact{font-size:13px;color:var(--text2)}
+.customer-notes{font-size:13px;color:var(--text2);margin-top:8px;padding-top:8px;border-top:1px solid var(--border)}
+
+/* ===== FILE INSIGHTS ===== */
+.upload-zone{border:2px dashed var(--border);border-radius:var(--radius);padding:48px 24px;text-align:center;transition:all var(--transition);cursor:pointer}
+.upload-zone:hover,.upload-zone.drag{border-color:var(--accent);background:var(--accent-soft)}
+.upload-icon{font-size:48px;margin-bottom:16px}
+.file-preview{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;margin-top:20px;overflow-x:auto}
+.data-table{width:100%;border-collapse:collapse;font-size:13px}
+.data-table th{background:var(--surface2);padding:10px 14px;text-align:left;font-weight:600;color:var(--text2);border-bottom:1px solid var(--border)}
+.data-table td{padding:10px 14px;border-bottom:1px solid var(--border);color:var(--text)}
+.data-table tr:hover td{background:var(--surface2)}
+.insights-box{background:linear-gradient(135deg,rgba(79,126,248,0.08),rgba(124,92,191,0.08));border:1px solid rgba(79,126,248,0.2);border-radius:var(--radius);padding:20px;margin-top:16px}
+.insights-box h4{font-weight:700;margin-bottom:10px;color:var(--accent)}
+.insights-box ul{padding-left:20px;color:var(--text2);font-size:14px;line-height:2}
+
+/* ===== AI ASSISTANT ===== */
+.chat-container{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);display:flex;flex-direction:column;height:calc(100vh - var(--header-h) - 180px);min-height:400px}
+.chat-messages{flex:1;overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:16px}
+.chat-msg{display:flex;gap:12px;animation:fadeIn 0.2s ease}
+.chat-msg.user{flex-direction:row-reverse}
+.chat-bubble{max-width:75%;padding:12px 16px;border-radius:16px;font-size:14px;line-height:1.6}
+.chat-msg.user .chat-bubble{background:var(--accent);color:#fff;border-bottom-right-radius:4px}
+.chat-msg.ai .chat-bubble{background:var(--surface2);border:1px solid var(--border);border-bottom-left-radius:4px;color:var(--text)}
+.chat-avatar{width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;background:var(--surface2)}
+.chat-msg.user .chat-avatar{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;font-weight:700;font-size:13px}
+.chat-footer{padding:16px;border-top:1px solid var(--border);display:flex;gap:12px;align-items:flex-end}
+.chat-input-wrap{flex:1;background:var(--surface2);border:1.5px solid var(--border);border-radius:12px;padding:10px 14px;display:flex;align-items:flex-end;gap:8px;transition:border-color var(--transition)}
+.chat-input-wrap:focus-within{border-color:var(--accent)}
+.chat-input{flex:1;border:none;background:none;outline:none;color:var(--text);font-size:14px;resize:none;max-height:120px;font-family:var(--font)}
+.chat-disclaimer{text-align:center;font-size:11px;color:var(--text3);padding:0 16px 12px}
+.typing-indicator{display:flex;gap:4px;padding:4px 0}
+.typing-dot{width:8px;height:8px;background:var(--text3);border-radius:50%;animation:typing 1.2s ease-in-out infinite}
+.typing-dot:nth-child(2){animation-delay:0.2s}
+.typing-dot:nth-child(3){animation-delay:0.4s}
+@keyframes typing{0%,100%{transform:translateY(0);opacity:0.5}50%{transform:translateY(-5px);opacity:1}}
+.chat-suggestions{display:flex;gap:8px;flex-wrap:wrap;padding:12px 20px 0;border-top:1px solid var(--border)}
+.chat-suggestion{background:var(--surface2);border:1px solid var(--border);border-radius:99px;padding:6px 14px;font-size:12px;cursor:pointer;transition:all var(--transition);color:var(--text2)}
+.chat-suggestion:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+
+/* ===== ANALYTICS ===== */
+.analytics-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px;margin-top:24px}
+.insight-text{background:linear-gradient(135deg,rgba(16,185,129,0.08),rgba(79,126,248,0.08));border:1px solid rgba(16,185,129,0.2);border-radius:var(--radius);padding:16px;margin-top:16px;font-size:14px;color:var(--text);line-height:1.7}
+.insight-text strong{color:var(--success)}
+
+/* ===== NOTIFICATIONS ===== */
+.notif-list{display:flex;flex-direction:column;gap:12px}
+.notif-item{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px 20px;display:flex;gap:14px;align-items:flex-start;transition:all var(--transition)}
+.notif-item:hover{box-shadow:var(--shadow-sm)}
+.notif-item.unread{border-left:3px solid var(--accent)}
+.notif-icon-wrap{width:38px;height:38px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0}
+.notif-content{flex:1}
+.notif-title{font-weight:600;font-size:14px;margin-bottom:2px}
+.notif-time{font-size:12px;color:var(--text3)}
+
+/* ===== SETTINGS ===== */
+.settings-section{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:24px;margin-bottom:20px}
+.settings-title{font-weight:700;font-size:16px;margin-bottom:20px;padding-bottom:12px;border-bottom:1px solid var(--border)}
+.settings-row{display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--border)}
+.settings-row:last-child{border-bottom:none}
+.toggle-switch{width:44px;height:24px;border-radius:12px;background:var(--border);position:relative;cursor:pointer;transition:background var(--transition)}
+.toggle-switch.on{background:var(--accent)}
+.toggle-knob{position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform var(--transition);box-shadow:0 1px 4px rgba(0,0,0,0.2)}
+.toggle-switch.on .toggle-knob{transform:translateX(20px)}
+
+/* ===== POLICY ===== */
+.policy-content{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:32px;max-width:760px}
+.policy-content h2{font-family:var(--font-display);font-size:22px;font-weight:800;margin:24px 0 12px;color:var(--text)}
+.policy-content h2:first-child{margin-top:0}
+.policy-content p,.policy-content li{color:var(--text2);font-size:14px;line-height:1.8;margin-bottom:8px}
+.policy-content ul{padding-left:20px}
+
+/* ===== RESPONSIVE ===== */
+@media(max-width:600px){
+  .hero{padding:100px 20px 60px}
+  .landing-section{padding:60px 20px}
+  .ai-section{padding:40px 24px;margin:0 16px}
+  .final-cta{padding:40px 24px;margin:0 16px 60px}
+  .kpi-grid{grid-template-columns:repeat(2,1fr)}
+  .charts-grid{grid-template-columns:1fr}
+  .cal-grid{gap:2px}
+  .cal-day{min-height:52px;padding:4px}
+  .chat-container{height:calc(100vh - var(--header-h) - 200px)}
+  .app-main{padding:16px}
+  .header-biz{display:none}
+}
+@media(max-width:400px){
+  .kpi-grid{grid-template-columns:1fr}
+  .hero h1{letter-spacing:-1px}
+}
+
+/* ===== ANIMATIONS ===== */
+.fade-in-up{opacity:0;transform:translateY(24px);animation:fadeInUp 0.6s ease forwards}
+@keyframes fadeInUp{to{opacity:1;transform:translateY(0)}}
+.delay-1{animation-delay:0.1s}.delay-2{animation-delay:0.2s}.delay-3{animation-delay:0.3s}.delay-4{animation-delay:0.4s}
+
+.spinner{width:20px;height:20px;border:2.5px solid rgba(255,255,255,0.3);border-top-color:#fff;border-radius:50%;animation:spin 0.7s linear infinite;display:inline-block}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ===== TOAST ===== */
+#toast{position:fixed;bottom:24px;right:24px;z-index:9999;display:flex;flex-direction:column;gap:8px;pointer-events:none}
+.toast-item{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px 18px;font-size:14px;font-weight:500;box-shadow:var(--shadow);display:flex;align-items:center;gap:10px;animation:slideLeft 0.3s ease;min-width:240px;max-width:340px;pointer-events:all}
+@keyframes slideLeft{from{opacity:0;transform:translateX(24px)}to{opacity:1;transform:translateX(0)}}
+.toast-success{border-left:3px solid var(--success)}
+.toast-error{border-left:3px solid var(--danger)}
+.toast-info{border-left:3px solid var(--accent)}
+</style>
+</head>
+<body>
+
+<!-- ===== TOAST ===== -->
+<div id="toast"></div>
+
+<!-- ===== LANDING PAGE ===== -->
+<div id="landing-page">
+
+  <!-- NAV -->
+  <nav class="landing-nav">
+    <div class="landing-nav-logo">Biz<span>Core</span></div>
+    <div class="landing-nav-actions">
+      <button class="btn-icon theme-toggle" onclick="toggleTheme()" aria-label="Toggle theme">🌙</button>
+      <button class="btn btn-outline btn-sm" onclick="openModal('login')">Login</button>
+      <button class="btn btn-primary btn-sm" onclick="openModal('signup')">Get Started</button>
+    </div>
+  </nav>
+
+  <!-- HERO -->
+  <section class="hero">
+    <div class="hero-bg"></div>
+    <div class="hero-content">
+      <div class="hero-tag fade-in-up">✦ The Smart Business Operating System</div>
+      <h1 class="fade-in-up delay-1">Run Your Entire Business<br>From One <span class="grad">Intelligent Dashboard</span></h1>
+      <p class="hero-sub fade-in-up delay-2">Automate bookings, organize your customers, track growth, and get AI-powered decisions — all in one beautifully simple platform built for small businesses.</p>
+      <div class="hero-ctas fade-in-up delay-3">
+        <button class="btn btn-primary btn-lg" onclick="openModal('signup')">🚀 Get Started Free</button>
+        <button class="btn btn-outline btn-lg" onclick="openModal('login')">Login</button>
+      </div>
+      <div class="hero-scroll-hint fade-in-up delay-4">
+        <span>Scroll to learn more</span>
+        <div class="scroll-dot"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PROBLEM -->
+  <div style="padding:60px 24px 0;max-width:1100px;margin:0 auto;text-align:center">
+    <div class="section-tag">The Problem</div>
+    <h2 class="section-title">Running a business is chaos.<br>It doesn't have to be.</h2>
+    <p class="section-sub" style="margin:0 auto">Most small businesses struggle with the same issues every day. BizCore was built to solve all of them.</p>
+    <div class="problem-grid" style="margin-top:40px">
+      <div class="problem-card">
+        <div class="problem-icon" style="background:rgba(240,82,82,0.1)">😤</div>
+        <h3 style="font-weight:700;margin-bottom:8px">Missed Bookings</h3>
+        <p style="color:var(--text2);font-size:14px">No system means forgetting appointments and losing paying customers before they walk through the door.</p>
+      </div>
+      <div class="problem-card">
+        <div class="problem-icon" style="background:rgba(245,158,11,0.1)">🗂️</div>
+        <h3 style="font-weight:700;margin-bottom:8px">Disorganized Operations</h3>
+        <p style="color:var(--text2);font-size:14px">Spreadsheets, sticky notes, and group chats create chaos. Nothing is where you need it when you need it.</p>
+      </div>
+      <div class="problem-card">
+        <div class="problem-icon" style="background:rgba(79,126,248,0.1)">📉</div>
+        <h3 style="font-weight:700;margin-bottom:8px">No Data Insights</h3>
+        <p style="color:var(--text2);font-size:14px">Flying blind without knowing which services, customers, or times are making you the most money.</p>
+      </div>
+      <div class="problem-card">
+        <div class="problem-icon" style="background:rgba(124,92,191,0.1)">👥</div>
+        <h3 style="font-weight:700;margin-bottom:8px">Lost Customers</h3>
+        <p style="color:var(--text2);font-size:14px">No follow-ups, forgotten notes, and poor communication push clients straight to your competitors.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- SOLUTION -->
+  <div style="padding:80px 24px;text-align:center;background:linear-gradient(180deg,transparent,rgba(79,126,248,0.04),transparent)">
+    <div class="section-tag">The Solution</div>
+    <h2 class="section-title" style="max-width:600px;margin:0 auto 16px">One platform. Every tool<br>your business needs.</h2>
+    <p class="section-sub" style="margin:0 auto">BizCore is an all-in-one system to manage bookings, customers, data, and decisions — so you can focus on what matters: growing your business.</p>
+  </div>
+
+  <!-- FEATURES -->
+  <div class="landing-section">
+    <div style="text-align:center;margin-bottom:8px"><div class="section-tag">Features</div></div>
+    <h2 class="section-title" style="text-align:center">Everything you need, nothing you don't</h2>
+    <div class="features-grid" style="margin-top:40px">
+      <div class="feature-card"><div class="feature-icon" style="background:rgba(79,126,248,0.1)">📅</div><h3>Smart Booking System</h3><p>Create, manage, and track appointments with ease. Never miss a booking or double-schedule again.</p></div>
+      <div class="feature-card"><div class="feature-icon" style="background:rgba(16,185,129,0.1)">🗓️</div><h3>Calendar & Scheduling</h3><p>Interactive visual calendar synced with all your bookings and events. Plan weeks ahead with confidence.</p></div>
+      <div class="feature-card"><div class="feature-icon" style="background:rgba(245,158,11,0.1)">👥</div><h3>Customer CRM</h3><p>Store contacts, notes, and interaction history. Know every customer by name and preference.</p></div>
+      <div class="feature-card"><div class="feature-icon" style="background:rgba(124,92,191,0.1)">🤖</div><h3>AI Business Assistant</h3><p>Chat with your personal business advisor. Get marketing ideas, scheduling tips, and growth strategies on demand.</p></div>
+      <div class="feature-card"><div class="feature-icon" style="background:rgba(240,82,82,0.1)">📊</div><h3>Data Analytics Dashboard</h3><p>Beautiful charts showing booking trends, customer growth, and revenue performance over time.</p></div>
+      <div class="feature-card"><div class="feature-icon" style="background:rgba(34,201,160,0.1)">📁</div><h3>Excel File Insights</h3><p>Upload any .xlsx file and instantly get summaries, trends, and visual charts from your business data.</p></div>
+      <div class="feature-card"><div class="feature-icon" style="background:rgba(79,126,248,0.1)">🔔</div><h3>Notifications & Reminders</h3><p>Stay on top of upcoming bookings and events with smart alerts that keep you always prepared.</p></div>
+      <div class="feature-card"><div class="feature-icon" style="background:rgba(124,92,191,0.1)">📱</div><h3>Multi-device Access</h3><p>Fully responsive design works perfectly on phones, tablets, and desktops. Run your business anywhere.</p></div>
+      <div class="feature-card"><div class="feature-icon" style="background:rgba(16,185,129,0.1)">📈</div><h3>Performance Tracking</h3><p>Monitor KPIs: total bookings, active customers, revenue trends, and upcoming events at a glance.</p></div>
+      <div class="feature-card"><div class="feature-icon" style="background:rgba(245,158,11,0.1)">💡</div><h3>Growth Recommendations</h3><p>AI-powered suggestions tailored to your business data to help you make smarter decisions faster.</p></div>
+    </div>
+  </div>
+
+  <!-- AI SECTION -->
+  <div style="padding:0 0 80px">
+    <div class="ai-section">
+      <div class="section-tag" style="background:rgba(255,255,255,0.1);color:rgba(255,255,255,0.9)">AI-Powered</div>
+      <h2 class="section-title" style="margin-top:12px">Your business has an AI advisor now</h2>
+      <p class="section-sub" style="margin:0 auto">BizCore's AI analyzes your bookings, customers, and calendar to surface insights you'd otherwise miss. Ask it anything.</p>
+      <div class="ai-features-inline">
+        <div class="ai-feat">🔍 Analyzes your business data</div>
+        <div class="ai-feat">📋 Suggests decisions & actions</div>
+        <div class="ai-feat">📅 Helps plan events & campaigns</div>
+        <div class="ai-feat">📣 Marketing strategy ideas</div>
+        <div class="ai-feat">📊 Identifies growth opportunities</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- HOW IT WORKS -->
+  <div class="landing-section" style="text-align:center">
+    <div class="section-tag">Process</div>
+    <h2 class="section-title">Up and running in minutes</h2>
+    <div class="steps-grid">
+      <div class="step-card"><div class="step-num">1</div><h3>Create Account</h3><p style="color:var(--text2);font-size:14px">Sign up with email or Google in seconds. No credit card required to start.</p></div>
+      <div class="step-card"><div class="step-num">2</div><h3>Set Up Business</h3><p style="color:var(--text2);font-size:14px">Enter your business name and you're in. Start adding customers, bookings, and events immediately.</p></div>
+      <div class="step-card"><div class="step-num">3</div><h3>Manage & Grow</h3><p style="color:var(--text2);font-size:14px">Use the dashboard daily to track KPIs, chat with AI, and make data-driven decisions with confidence.</p></div>
+    </div>
+  </div>
+
+  <!-- TESTIMONIALS -->
+  <div class="landing-section" style="text-align:center">
+    <div class="section-tag">Testimonials</div>
+    <h2 class="section-title">Loved by business owners</h2>
+    <div class="testimonials-grid" style="text-align:left">
+      <div class="testimonial-card"><div class="stars">★★★★★</div><p>"BizCore completely changed how I run my salon. Bookings are organized, I never miss an appointment, and the AI gave me marketing ideas I actually used!"</p><div class="testimonial-author"><div class="author-avatar" style="background:linear-gradient(135deg,#f05252,#f59e0b)">S</div><div><div style="font-weight:700;font-size:14px">Sarah K.</div><div style="font-size:12px;color:var(--text2)">Salon Owner, Dubai</div></div></div></div>
+      <div class="testimonial-card"><div class="stars">★★★★★</div><p>"The analytics dashboard showed me exactly which services were most profitable. I dropped two underperformers and revenue went up 30% in a month."</p><div class="testimonial-author"><div class="author-avatar" style="background:linear-gradient(135deg,#4f7ef8,#7c5cbf)">M</div><div><div style="font-weight:700;font-size:14px">Marcus T.</div><div style="font-size:12px;color:var(--text2)">Fitness Coach, London</div></div></div></div>
+      <div class="testimonial-card"><div class="stars">★★★★★</div><p>"I uploaded my sales spreadsheet and instantly got insights I spent hours trying to extract manually. This tool pays for itself on day one."</p><div class="testimonial-author"><div class="author-avatar" style="background:linear-gradient(135deg,#22c9a0,#4f7ef8)">A</div><div><div style="font-weight:700;font-size:14px">Anika R.</div><div style="font-size:12px;color:var(--text2)">Boutique Owner, Colombo</div></div></div></div>
+    </div>
+  </div>
+
+  <!-- FINAL CTA -->
+  <div style="padding:0 0 80px">
+    <div class="final-cta">
+      <h2>Ready to transform how you run your business?</h2>
+      <p>Join thousands of small businesses already using BizCore to save time, win customers, and grow.</p>
+      <div style="display:flex;gap:14px;justify-content:center;flex-wrap:wrap">
+        <button class="btn btn-lg" style="background:#fff;color:var(--accent);font-weight:700" onclick="openModal('signup')">🚀 Start For Free</button>
+        <button class="btn btn-lg" style="background:rgba(255,255,255,0.15);color:#fff;border:1.5px solid rgba(255,255,255,0.3)" onclick="openModal('login')">Login</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="landing-footer">
+    <p style="margin-bottom:6px">© 2026 BizCore. Built for small businesses everywhere.</p>
+    <p>Running in <strong>Demo Mode</strong> — <a href="#" onclick="openModal('signup');return false" style="color:var(--accent)">Configure Firebase</a> for full functionality.</p>
+  </div>
+</div>
+
+<!-- ===== AUTH MODALS ===== -->
+<div class="modal-overlay" id="modal-login">
+  <div class="modal">
+    <button class="modal-close" onclick="closeModal('login')">×</button>
+    <div class="modal-title">Welcome back</div>
+    <div class="modal-sub">Log in to your BizCore account</div>
+    <div class="form-stack">
+      <button class="btn-google" onclick="googleLogin()"><svg width="18" height="18" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg> Continue with Google</button>
+      <div class="form-divider">or</div>
+      <div class="error-msg" id="login-err"></div>
+      <div class="form-group"><label>Email</label><input class="form-control" type="email" id="login-email" placeholder="you@business.com"/></div>
+      <div class="form-group"><label>Password</label><input class="form-control" type="password" id="login-pass" placeholder="••••••••"/></div>
+      <button class="btn btn-primary w-100" onclick="doLogin()" id="login-btn">Login</button>
+    </div>
+    <div class="auth-toggle">Don't have an account? <a onclick="switchModal('login','signup')">Sign up</a></div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="modal-signup">
+  <div class="modal">
+    <button class="modal-close" onclick="closeModal('signup')">×</button>
+    <div class="modal-title">Create account</div>
+    <div class="modal-sub">Start running your business smarter</div>
+    <div class="form-stack">
+      <button class="btn-google" onclick="googleLogin()"><svg width="18" height="18" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg> Continue with Google</button>
+      <div class="form-divider">or</div>
+      <div class="error-msg" id="signup-err"></div>
+      <div class="form-group"><label>Email</label><input class="form-control" type="email" id="signup-email" placeholder="you@business.com"/></div>
+      <div class="form-group"><label>Password</label><input class="form-control" type="password" id="signup-pass" placeholder="At least 6 characters"/></div>
+      <button class="btn btn-primary w-100" onclick="doSignup()" id="signup-btn">Create Account</button>
+    </div>
+    <div class="auth-toggle">Already have an account? <a onclick="switchModal('signup','login')">Log in</a></div>
+  </div>
+</div>
+
+<!-- ===== BUSINESS SETUP ===== -->
+<div id="setup-screen">
+  <div class="setup-box">
+    <div class="setup-icon">🏢</div>
+    <h2>Welcome to BizCore!</h2>
+    <p>Let's start by giving your business a name. This will appear throughout your dashboard.</p>
+    <div class="form-group" style="margin-bottom:16px">
+      <label>Business Name</label>
+      <input class="form-control" type="text" id="biz-name-input" placeholder="e.g. Sunrise Consulting" maxlength="60"/>
+    </div>
+    <button class="btn btn-primary w-100" onclick="saveBusinessName()" id="setup-btn">Start Managing My Business →</button>
+  </div>
+</div>
+
+<!-- ===== APP ===== -->
+<div id="app">
+  <!-- Header -->
+  <header class="app-header">
+    <div class="app-header-left">
+      <button class="menu-toggle" onclick="toggleSidebar()" aria-label="Menu">☰</button>
+      <div class="app-logo">BizCore</div>
+    </div>
+    <div class="app-header-right">
+      <span class="header-biz biz-name-display"></span>
+      <button class="theme-toggle" onclick="toggleTheme()">🌙</button>
+      <div class="avatar-btn" id="user-avatar">U</div>
+      <button class="btn btn-outline btn-sm" onclick="doLogout()">Logout</button>
+    </div>
+  </header>
+
+  <!-- Sidebar overlay -->
+  <div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+
+  <!-- Sidebar -->
+  <nav class="sidebar" id="sidebar">
+    <div class="sidebar-section">Main</div>
+    <div class="nav-item active" onclick="navigate('dashboard')"><span class="nav-icon">🏠</span> Dashboard</div>
+    <div class="nav-item" onclick="navigate('calendar')"><span class="nav-icon">🗓️</span> Calendar</div>
+    <div class="nav-item" onclick="navigate('bookings')"><span class="nav-icon">📅</span> Bookings</div>
+    <div class="sidebar-section">People</div>
+    <div class="nav-item" onclick="navigate('customers')"><span class="nav-icon">👥</span> Customers</div>
+    <div class="nav-item" onclick="navigate('notifications')"><span class="nav-icon">🔔</span> Notifications <span class="nav-badge" id="notif-badge">3</span></div>
+    <div class="sidebar-section">Intelligence</div>
+    <div class="nav-item" onclick="navigate('analytics')"><span class="nav-icon">📊</span> Analytics</div>
+    <div class="nav-item" onclick="navigate('fileinsights')"><span class="nav-icon">📁</span> File Insights</div>
+    <div class="nav-item" onclick="navigate('ai')"><span class="nav-icon">🤖</span> AI Assistant</div>
+    <div class="sidebar-section">Account</div>
+    <div class="nav-item" onclick="navigate('settings')"><span class="nav-icon">⚙️</span> Settings</div>
+    <div class="nav-item" onclick="navigate('policy')"><span class="nav-icon">📄</span> Policy</div>
+  </nav>
+
+  <!-- Main content -->
+  <main class="app-main">
+
+    <!-- ===== DASHBOARD ===== -->
+    <div class="page-view active" id="page-dashboard">
+      <div class="page-header">
+        <h1 class="page-title">Good morning! 👋</h1>
+        <p class="page-subtitle">Here's what's happening with <strong class="biz-name-display">your business</strong> today.</p>
+      </div>
+      <div class="kpi-grid" id="kpi-grid">
+        <div class="kpi-card"><div class="kpi-icon" style="background:rgba(79,126,248,0.1)">📅</div><div class="kpi-label">Total Bookings</div><div class="kpi-val" id="kpi-bookings">—</div><div class="kpi-change kpi-up">↑ 12% this week</div></div>
+        <div class="kpi-card"><div class="kpi-icon" style="background:rgba(16,185,129,0.1)">👥</div><div class="kpi-label">Active Customers</div><div class="kpi-val" id="kpi-customers">—</div><div class="kpi-change kpi-up">↑ 8% this month</div></div>
+        <div class="kpi-card"><div class="kpi-icon" style="background:rgba(245,158,11,0.1)">💰</div><div class="kpi-label">Est. Revenue</div><div class="kpi-val" id="kpi-revenue">—</div><div class="kpi-change kpi-up">↑ 22% this month</div></div>
+        <div class="kpi-card"><div class="kpi-icon" style="background:rgba(124,92,191,0.1)">📌</div><div class="kpi-label">Upcoming Events</div><div class="kpi-val" id="kpi-events">—</div><div class="kpi-change" style="color:var(--text2)">Next 7 days</div></div>
+      </div>
+      <div class="charts-grid">
+        <div class="chart-card"><div class="chart-title">Weekly Bookings <span style="font-size:12px;color:var(--text2);font-weight:400">Last 7 days</span></div><canvas id="chart-weekly" height="200"></canvas></div>
+        <div class="chart-card"><div class="chart-title">Customer Growth <span style="font-size:12px;color:var(--text2);font-weight:400">This month</span></div><canvas id="chart-customers" height="200"></canvas></div>
+      </div>
+      <div class="card">
+        <div style="font-weight:700;font-size:15px;margin-bottom:16px">Upcoming Bookings</div>
+        <div class="upcoming-list" id="upcoming-list"><div style="color:var(--text2);font-size:14px">Loading...</div></div>
+      </div>
+    </div>
+
+    <!-- ===== CALENDAR ===== -->
+    <div class="page-view" id="page-calendar">
+      <div class="page-header">
+        <h1 class="page-title">Calendar</h1>
+        <p class="page-subtitle">Manage events and stay on schedule</p>
+      </div>
+      <div class="card" style="margin-bottom:20px">
+        <div class="cal-header">
+          <button class="btn btn-icon" onclick="changeMonth(-1)">‹</button>
+          <div style="font-family:var(--font-display);font-weight:700;font-size:18px" id="cal-month-label"></div>
+          <button class="btn btn-icon" onclick="changeMonth(1)">›</button>
+        </div>
+        <div class="cal-grid" id="cal-grid">
+          <div class="cal-day-label">Sun</div><div class="cal-day-label">Mon</div><div class="cal-day-label">Tue</div><div class="cal-day-label">Wed</div><div class="cal-day-label">Thu</div><div class="cal-day-label">Fri</div><div class="cal-day-label">Sat</div>
+        </div>
+      </div>
+      <div class="card">
+        <div style="font-weight:700;font-size:15px;margin-bottom:16px">Add New Event</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+          <div class="form-group"><label>Event Title</label><input class="form-control" id="ev-title" placeholder="e.g. Team Meeting"/></div>
+          <div class="form-group"><label>Date</label><input class="form-control" type="date" id="ev-date"/></div>
+          <div class="form-group"><label>Time</label><input class="form-control" type="time" id="ev-time"/></div>
+          <div class="form-group"><label>Description</label><input class="form-control" id="ev-desc" placeholder="Optional notes"/></div>
+        </div>
+        <button class="btn btn-primary mt-3" onclick="addEvent()">+ Add Event</button>
+      </div>
+      <div class="cal-events-panel">
+        <div style="font-weight:700;font-size:15px;margin-bottom:16px">All Events</div>
+        <div id="events-list"></div>
+      </div>
+    </div>
+
+    <!-- ===== BOOKINGS ===== -->
+    <div class="page-view" id="page-bookings">
+      <div class="page-header">
+        <h1 class="page-title">Bookings</h1>
+        <p class="page-subtitle">Manage all your appointments</p>
+      </div>
+      <div class="booking-form-card">
+        <div style="font-weight:700;font-size:15px;margin-bottom:16px">New Booking</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px">
+          <div class="form-group"><label>Customer Name</label><input class="form-control" id="bk-name" placeholder="Full name"/></div>
+          <div class="form-group"><label>Service Type</label><input class="form-control" id="bk-service" placeholder="e.g. Consultation"/></div>
+          <div class="form-group"><label>Date</label><input class="form-control" type="date" id="bk-date"/></div>
+          <div class="form-group"><label>Time</label><input class="form-control" type="time" id="bk-time"/></div>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:16px">
+          <select class="form-control" id="bk-status" style="max-width:160px"><option value="confirmed">Confirmed</option><option value="pending">Pending</option><option value="cancelled">Cancelled</option></select>
+          <button class="btn btn-primary" onclick="addBooking()">+ Add Booking</button>
+        </div>
+      </div>
+      <div style="font-weight:700;margin-bottom:14px">All Bookings</div>
+      <div class="bookings-list" id="bookings-list"></div>
+    </div>
+
+    <!-- ===== CUSTOMERS ===== -->
+    <div class="page-view" id="page-customers">
+      <div class="page-header flex justify-between items-center" style="flex-wrap:wrap;gap:12px">
+        <div><h1 class="page-title">Customers</h1><p class="page-subtitle">Your CRM — all contacts in one place</p></div>
+        <button class="btn btn-primary" onclick="openCustomerForm()">+ Add Customer</button>
+      </div>
+      <div class="search-bar"><span>🔍</span><input type="text" placeholder="Search customers by name or contact..." id="customer-search" oninput="filterCustomers()"/></div>
+      <div class="customers-grid" id="customers-grid"></div>
+      <!-- Customer form -->
+      <div class="modal-overlay" id="modal-customer">
+        <div class="modal">
+          <button class="modal-close" onclick="closeModal('customer')">×</button>
+          <div class="modal-title">Add Customer</div>
+          <div class="form-stack" style="margin-top:20px">
+            <div class="form-group"><label>Full Name</label><input class="form-control" id="cust-name" placeholder="e.g. Jane Doe"/></div>
+            <div class="form-group"><label>Email</label><input class="form-control" id="cust-email" placeholder="jane@example.com"/></div>
+            <div class="form-group"><label>Phone</label><input class="form-control" id="cust-phone" placeholder="+1-555-0000"/></div>
+            <div class="form-group"><label>Notes</label><textarea class="form-control" id="cust-notes" placeholder="Any relevant info..."></textarea></div>
+            <button class="btn btn-primary w-100" onclick="saveCustomer()">Save Customer</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== ANALYTICS ===== -->
+    <div class="page-view" id="page-analytics">
+      <div class="page-header">
+        <h1 class="page-title">Analytics</h1>
+        <p class="page-subtitle">Performance insights and trends</p>
+      </div>
+      <div class="kpi-grid">
+        <div class="kpi-card"><div class="kpi-label">Total Revenue (Est.)</div><div class="kpi-val" id="an-revenue">$0</div><div class="kpi-change kpi-up">↑ Strong growth</div></div>
+        <div class="kpi-card"><div class="kpi-label">Avg. Bookings/Week</div><div class="kpi-val" id="an-avg">0</div><div class="kpi-change kpi-up">↑ vs last month</div></div>
+        <div class="kpi-card"><div class="kpi-label">Customer Retention</div><div class="kpi-val">87%</div><div class="kpi-change kpi-up">↑ Excellent</div></div>
+        <div class="kpi-card"><div class="kpi-label">Conversion Rate</div><div class="kpi-val">64%</div><div class="kpi-change kpi-down">↓ Room to improve</div></div>
+      </div>
+      <div class="analytics-grid">
+        <div class="chart-card" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px"><div class="chart-title">Bookings Over Time</div><canvas id="chart-analytics-bookings" height="220"></canvas></div>
+        <div class="chart-card" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px"><div class="chart-title">Service Distribution</div><canvas id="chart-services" height="220"></canvas></div>
+        <div class="chart-card" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px"><div class="chart-title">Revenue Trend</div><canvas id="chart-revenue" height="220"></canvas></div>
+        <div class="chart-card" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px"><div class="chart-title">Customer Acquisition</div><canvas id="chart-acquisition" height="220"></canvas></div>
+      </div>
+      <div class="insight-text" id="analytics-insight"><strong>📊 Insight:</strong> Loading your business insights...</div>
+    </div>
+
+    <!-- ===== FILE INSIGHTS ===== -->
+    <div class="page-view" id="page-fileinsights">
+      <div class="page-header">
+        <h1 class="page-title">File Insights</h1>
+        <p class="page-subtitle">Upload Excel files and unlock data intelligence</p>
+      </div>
+      <div class="upload-zone" id="upload-zone" onclick="document.getElementById('file-input').click()" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)" ondrop="handleDrop(event)">
+        <div class="upload-icon">📊</div>
+        <div style="font-weight:700;font-size:18px;margin-bottom:8px">Drop your Excel file here</div>
+        <div style="color:var(--text2);margin-bottom:16px">or click to browse — supports .xlsx, .xls, .csv</div>
+        <button class="btn btn-outline" onclick="event.stopPropagation();document.getElementById('file-input').click()">Choose File</button>
+        <input type="file" id="file-input" accept=".xlsx,.xls,.csv" style="display:none" onchange="handleFileUpload(event)"/>
+      </div>
+      <div id="file-preview" class="hidden">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px">
+          <div style="font-weight:700;font-size:15px" id="file-name"></div>
+          <button class="btn btn-outline btn-sm" onclick="clearFile()">Clear</button>
+        </div>
+        <div class="insights-box" id="file-insights"></div>
+        <div class="file-preview" style="margin-top:16px">
+          <div id="file-chart-wrap" style="margin-bottom:20px;display:none"><canvas id="chart-file" height="200"></canvas></div>
+          <div style="overflow-x:auto"><table class="data-table" id="file-table"></table></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== AI ASSISTANT ===== -->
+    <div class="page-view" id="page-ai">
+      <div class="page-header">
+        <h1 class="page-title">AI Business Assistant 🤖</h1>
+        <p class="page-subtitle">Your intelligent business advisor, available 24/7</p>
+      </div>
+      <div class="chat-container">
+        <div class="chat-suggestions">
+          <div class="chat-suggestion" onclick="sendSuggestion(this)">📅 What events are coming up?</div>
+          <div class="chat-suggestion" onclick="sendSuggestion(this)">💡 How can I improve my business?</div>
+          <div class="chat-suggestion" onclick="sendSuggestion(this)">📣 Give me marketing ideas</div>
+          <div class="chat-suggestion" onclick="sendSuggestion(this)">📊 Analyze my bookings</div>
+          <div class="chat-suggestion" onclick="sendSuggestion(this)">🚀 Growth strategies for small businesses</div>
+        </div>
+        <div class="chat-messages" id="chat-messages">
+          <div class="chat-msg ai">
+            <div class="chat-avatar">🤖</div>
+            <div class="chat-bubble">Hello! I'm your BizCore AI Business Assistant. I have access to your bookings, customers, and calendar data. Ask me anything about your business — from scheduling to growth strategies! 💼</div>
+          </div>
+        </div>
+        <div class="chat-disclaimer">⚠️ AI may make mistakes. Always verify important business decisions with professionals.</div>
+        <div class="chat-footer">
+          <div class="chat-input-wrap">
+            <textarea class="chat-input" id="chat-input" placeholder="Ask anything about your business..." rows="1" onkeydown="handleChatKey(event)" oninput="autoResize(this)"></textarea>
+          </div>
+          <button class="btn btn-primary" onclick="sendChatMessage()" id="chat-send-btn" style="height:44px;width:44px;padding:0;border-radius:12px;font-size:18px">➤</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== NOTIFICATIONS ===== -->
+    <div class="page-view" id="page-notifications">
+      <div class="page-header flex justify-between items-center" style="flex-wrap:wrap;gap:12px">
+        <div><h1 class="page-title">Notifications</h1><p class="page-subtitle">Stay on top of everything</p></div>
+        <button class="btn btn-outline btn-sm" onclick="markAllRead()">Mark all read</button>
+      </div>
+      <div class="notif-list" id="notif-list"></div>
+    </div>
+
+    <!-- ===== SETTINGS ===== -->
+    <div class="page-view" id="page-settings">
+      <div class="page-header">
+        <h1 class="page-title">Settings</h1>
+        <p class="page-subtitle">Customize your BizCore experience</p>
+      </div>
+      <div class="settings-section">
+        <div class="settings-title">Business Profile</div>
+        <div class="form-group" style="margin-bottom:16px">
+          <label>Business Name</label>
+          <input class="form-control" id="settings-biz-name" placeholder="Your business name"/>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="updateBizName()">Save Changes</button>
+      </div>
+      <div class="settings-section">
+        <div class="settings-title">Preferences</div>
+        <div class="settings-row">
+          <div><div style="font-weight:600;font-size:14px">Dark Mode</div><div style="font-size:13px;color:var(--text2)">Switch between light and dark theme</div></div>
+          <div class="toggle-switch" id="dark-toggle" onclick="toggleTheme()"><div class="toggle-knob"></div></div>
+        </div>
+        <div class="settings-row">
+          <div><div style="font-weight:600;font-size:14px">Email Notifications</div><div style="font-size:13px;color:var(--text2)">Receive booking reminders by email</div></div>
+          <div class="toggle-switch on" onclick="this.classList.toggle('on')"><div class="toggle-knob"></div></div>
+        </div>
+        <div class="settings-row">
+          <div><div style="font-weight:600;font-size:14px">AI Suggestions</div><div style="font-size:13px;color:var(--text2)">Show AI-powered growth tips in dashboard</div></div>
+          <div class="toggle-switch on" onclick="this.classList.toggle('on')"><div class="toggle-knob"></div></div>
+        </div>
+      </div>
+      <div class="settings-section">
+        <div class="settings-title">Account</div>
+        <div class="settings-row">
+          <div><div style="font-weight:600;font-size:14px">Account Email</div><div style="font-size:13px;color:var(--text2)" id="settings-email">—</div></div>
+          <div></div>
+        </div>
+        <div style="margin-top:16px">
+          <button class="btn btn-danger btn-sm" onclick="doLogout()">Logout</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== POLICY ===== -->
+    <div class="page-view" id="page-policy">
+      <div class="page-header">
+        <h1 class="page-title">Policy & Legal</h1>
+      </div>
+      <div class="policy-content">
+        <h2>Privacy Policy</h2>
+        <p>BizCore collects information you provide directly, such as your business name, bookings, customer data, and files you upload. We use this data solely to provide and improve BizCore's services. Your data is stored securely using Firebase (Google Cloud) and is never sold or shared with third parties for advertising purposes.</p>
+
+        <h2>Data Handling</h2>
+        <p>All user data including bookings, customers, and calendar events are stored in Firebase Firestore associated with your authenticated user account. File uploads (Excel files) are processed entirely in your browser and are <strong>never uploaded to our servers</strong>. Data may be retained until you delete your account.</p>
+        <ul>
+          <li>Booking and customer data: Stored in Firestore under your user ID</li>
+          <li>Excel file data: Processed locally in your browser, not stored</li>
+          <li>Authentication: Handled by Firebase Authentication</li>
+          <li>Preferences (dark mode): Stored in browser localStorage only</li>
+        </ul>
+
+        <h2>AI Disclaimer</h2>
+        <p>The AI Business Assistant is powered by a third-party language model (via OpenRouter). By using the AI Assistant, you acknowledge and agree to the following:</p>
+        <ul>
+          <li>AI responses may be inaccurate, incomplete, or outdated</li>
+          <li>AI suggestions do not constitute professional business, legal, or financial advice</li>
+          <li>Always verify critical business decisions with qualified professionals</li>
+          <li>Conversation data sent to the AI is subject to the terms of the AI provider</li>
+          <li>Do not share sensitive personal information (passwords, financial account numbers) with the AI</li>
+        </ul>
+
+        <h2>User Responsibility</h2>
+        <p>You are responsible for the accuracy of data you enter into BizCore, including customer information and booking details. You must comply with applicable data protection laws (such as GDPR) when managing customer data in this platform. You agree not to use BizCore for any unlawful purpose.</p>
+
+        <h2>Security Practices</h2>
+        <p>BizCore uses industry-standard security measures including Firebase Authentication, HTTPS encryption, and Firestore security rules. However, no system is 100% secure. You should use a strong, unique password for your account and not share your login credentials with others.</p>
+
+        <h2>Changes to This Policy</h2>
+        <p>We may update this policy from time to time. Continued use of BizCore after changes constitutes acceptance of the updated policy. Last updated: May 2026.</p>
+      </div>
+    </div>
+
+  </main>
+</div>
+
+<script>
+// ===== OPENROUTER CONFIG =====
+const OPENROUTER_API_KEY = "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";
+const AI_MODEL = "mistralai/mistral-7b-instruct:free";
+
+// ===== THEME =====
+const savedTheme = localStorage.getItem("theme") || "light";
+document.documentElement.setAttribute("data-theme", savedTheme);
+updateThemeIcons();
+
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute("data-theme");
+  const next = cur === "light" ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", next);
+  localStorage.setItem("theme", next);
+  updateThemeIcons();
+  if (activeCharts) redrawCharts();
+}
+
+function updateThemeIcons() {
+  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+  document.querySelectorAll(".theme-toggle").forEach(btn => btn.textContent = isDark ? "☀️" : "🌙");
+  const dt = document.getElementById("dark-toggle");
+  if (dt) { isDark ? dt.classList.add("on") : dt.classList.remove("on"); }
+}
+
+// ===== SCREENS =====
+function showLanding() {
+  document.getElementById("landing-page").classList.add("active");
+  document.getElementById("app").classList.remove("active");
+  document.getElementById("setup-screen").classList.remove("active");
+}
+function showApp() {
+  document.getElementById("landing-page").classList.remove("active");
+  document.getElementById("app").classList.add("active");
+  document.getElementById("setup-screen").classList.remove("active");
+  const biz = window._getBusinessName ? window._getBusinessName() : (localStorage.getItem("bizName") || "My Business");
+  document.querySelectorAll(".biz-name-display").forEach(el => el.textContent = biz);
+  const user = window._getCurrentUser ? window._getCurrentUser() : null;
+  if (user) {
+    const initials = (user.email || "U").charAt(0).toUpperCase();
+    document.getElementById("user-avatar").textContent = initials;
+    const se = document.getElementById("settings-email");
+    if (se) se.textContent = user.email || "demo@bizcore.app";
+    const sbn = document.getElementById("settings-biz-name");
+    if (sbn) sbn.value = biz;
+  }
+  navigate("dashboard");
+  buildNotifications();
+}
+function showBusinessSetup() {
+  document.getElementById("landing-page").classList.remove("active");
+  document.getElementById("app").classList.remove("active");
+  document.getElementById("setup-screen").classList.add("active");
+}
+
+// ===== MODAL =====
+function openModal(name) {
+  document.getElementById("modal-"+name).classList.add("active");
+  document.body.style.overflow = "hidden";
+}
+function closeModal(name) {
+  document.getElementById("modal-"+name).classList.remove("active");
+  document.body.style.overflow = "";
+}
+function switchModal(from, to) {
+  closeModal(from);
+  setTimeout(() => openModal(to), 150);
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape") { document.querySelectorAll(".modal-overlay.active").forEach(m => m.classList.remove("active")); document.body.style.overflow = ""; }});
+
+// ===== AUTH =====
+async function doLogin() {
+  const email = document.getElementById("login-email").value;
+  const pass = document.getElementById("login-pass").value;
+  const btn = document.getElementById("login-btn");
+  const err = document.getElementById("login-err");
+  if (!email || !pass) { showError(err, "Please fill in all fields."); return; }
+  btn.innerHTML = '<div class="spinner"></div>';
+  btn.disabled = true;
+  err.classList.remove("show");
+  try {
+    await window.firebaseAuth.login(email, pass);
+    closeModal("login");
+  } catch(e) {
+    showError(err, e.message || "Login failed. Check your credentials.");
+  } finally {
+    btn.textContent = "Login"; btn.disabled = false;
+  }
+}
+async function doSignup() {
+  const email = document.getElementById("signup-email").value;
+  const pass = document.getElementById("signup-pass").value;
+  const btn = document.getElementById("signup-btn");
+  const err = document.getElementById("signup-err");
+  if (!email || !pass) { showError(err, "Please fill in all fields."); return; }
+  if (pass.length < 6) { showError(err, "Password must be at least 6 characters."); return; }
+  btn.innerHTML = '<div class="spinner"></div>'; btn.disabled = true;
+  err.classList.remove("show");
+  try {
+    await window.firebaseAuth.signup(email, pass);
+    closeModal("signup");
+  } catch(e) {
+    showError(err, e.message || "Signup failed. Try again.");
+  } finally {
+    btn.textContent = "Create Account"; btn.disabled = false;
+  }
+}
+async function googleLogin() {
+  try {
+    await window.firebaseAuth.googleLogin();
+    closeModal("login"); closeModal("signup");
+  } catch(e) {
+    toast("Google login failed: " + (e.message || e), "error");
+  }
+}
+async function doLogout() {
+  await window.firebaseAuth.logout();
+}
+async function saveBusinessName() {
+  const name = document.getElementById("biz-name-input").value.trim();
+  if (!name) { toast("Please enter a business name.", "error"); return; }
+  const btn = document.getElementById("setup-btn");
+  btn.innerHTML = '<div class="spinner"></div>'; btn.disabled = true;
+  await window.firebaseAuth.saveBusinessName(name);
+  btn.textContent = "Start Managing My Business →"; btn.disabled = false;
+}
+function showError(el, msg) { el.textContent = msg; el.classList.add("show"); }
+
+// ===== NAVIGATION =====
+let currentPage = "dashboard";
+let activeCharts = {};
+
+function navigate(page) {
+  document.querySelectorAll(".page-view").forEach(p => p.classList.remove("active"));
+  document.querySelectorAll(".nav-item").forEach(n => n.classList.remove("active"));
+  const pageEl = document.getElementById("page-"+page);
+  if (pageEl) pageEl.classList.add("active");
+  document.querySelectorAll(".nav-item").forEach(n => {
+    if (n.getAttribute("onclick") && n.getAttribute("onclick").includes("'"+page+"'")) n.classList.add("active");
+  });
+  currentPage = page;
+  closeSidebar();
+  // Load page data
+  if (page === "dashboard") loadDashboard();
+  if (page === "bookings") loadBookings();
+  if (page === "customers") loadCustomers();
+  if (page === "calendar") initCalendar();
+  if (page === "analytics") loadAnalytics();
+  if (page === "notifications") loadNotifications();
+  if (page === "ai") scrollChatToBottom();
+}
+
+// ===== SIDEBAR =====
+function toggleSidebar() {
+  const sb = document.getElementById("sidebar");
+  const ov = document.getElementById("sidebar-overlay");
+  sb.classList.toggle("open");
+  ov.classList.toggle("show");
+}
+function closeSidebar() {
+  document.getElementById("sidebar").classList.remove("open");
+  document.getElementById("sidebar-overlay").classList.remove("show");
+}
+
+// ===== TOAST =====
+function toast(msg, type = "info", duration = 3500) {
+  const container = document.getElementById("toast");
+  const icons = { success:"✅", error:"❌", info:"ℹ️" };
+  const el = document.createElement("div");
+  el.className = `toast-item toast-${type}`;
+  el.innerHTML = `<span>${icons[type]||"ℹ️"}</span><span>${msg}</span>`;
+  container.appendChild(el);
+  setTimeout(() => { el.style.opacity="0"; el.style.transform="translateX(24px)"; el.style.transition="all 0.3s ease"; setTimeout(()=>el.remove(), 300); }, duration);
+}
+
+// ===== CHART HELPERS =====
+function getChartColors() {
+  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+  return {
+    grid: isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)",
+    text: isDark ? "#8892b0" : "#5a6080",
+    accent: "#4f7ef8",
+    accent2: "#7c5cbf",
+    accent3: "#22c9a0",
+    warn: "#f59e0b"
+  };
+}
+function destroyChart(id) { if (activeCharts[id]) { activeCharts[id].destroy(); delete activeCharts[id]; }}
+
+function createLineChart(id, labels, datasets, opts={}) {
+  destroyChart(id);
+  const c = getChartColors();
+  const ctx = document.getElementById(id);
+  if (!ctx) return;
+  activeCharts[id] = new Chart(ctx, {
+    type: "line",
+    data: { labels, datasets },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: opts.legend||false, labels:{color:c.text, font:{family:"DM Sans"}} } },
+      scales: {
+        x: { grid:{color:c.grid}, ticks:{color:c.text, font:{family:"DM Sans", size:11}} },
+        y: { grid:{color:c.grid}, ticks:{color:c.text, font:{family:"DM Sans", size:11}} }
+      }
+    }
+  });
+}
+function createBarChart(id, labels, datasets, opts={}) {
+  destroyChart(id);
+  const c = getChartColors();
+  const ctx = document.getElementById(id);
+  if (!ctx) return;
+  activeCharts[id] = new Chart(ctx, {
+    type: "bar",
+    data: { labels, datasets },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: opts.legend||false, labels:{color:c.text, font:{family:"DM Sans"}} } },
+      scales: {
+        x: { grid:{color:c.grid}, ticks:{color:c.text, font:{family:"DM Sans", size:11}} },
+        y: { grid:{color:c.grid}, ticks:{color:c.text, font:{family:"DM Sans", size:11}}, beginAtZero:true }
+      }
+    }
+  });
+}
+function createDoughnutChart(id, labels, data, colors) {
+  destroyChart(id);
+  const c = getChartColors();
+  const ctx = document.getElementById(id);
+  if (!ctx) return;
+  activeCharts[id] = new Chart(ctx, {
+    type: "doughnut",
+    data: { labels, datasets:[{ data, backgroundColor:colors, borderWidth:0 }] },
+    options: {
+      responsive: true, maintainAspectRatio: false, cutout:"65%",
+      plugins: { legend: { position:"bottom", labels:{color:c.text, font:{family:"DM Sans", size:12}, padding:16} } }
+    }
+  });
+}
+
+function redrawCharts() {
+  if (currentPage === "dashboard") loadDashboard();
+  if (currentPage === "analytics") loadAnalytics();
+}
+
+// ===== DASHBOARD =====
+async function loadDashboard() {
+  const [bookings, customers, events] = await Promise.all([
+    window.firebaseAuth.getBookings(),
+    window.firebaseAuth.getCustomers(),
+    window.firebaseAuth.getEvents()
+  ]);
+  document.getElementById("kpi-bookings").textContent = bookings.length;
+  document.getElementById("kpi-customers").textContent = customers.length;
+  document.getElementById("kpi-revenue").textContent = "$" + (bookings.length * 95).toLocaleString();
+  const now = new Date();
+  const upcoming = events.filter(e => new Date(e.date) >= now);
+  document.getElementById("kpi-events").textContent = upcoming.length;
+
+  // Weekly bookings chart
+  const days = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+  const counts = [0,0,0,0,0,0,0];
+  bookings.forEach(b => { const d = new Date(b.date); counts[d.getDay()]++; });
+  const c = getChartColors();
+  createBarChart("chart-weekly", days, [{
+    data: counts, backgroundColor: "rgba(79,126,248,0.15)", borderColor: c.accent,
+    borderWidth: 2, borderRadius: 6, hoverBackgroundColor: "rgba(79,126,248,0.3)"
+  }]);
+
+  // Customer growth chart
+  const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  const growth = [2,3,5,4,7,6,9,8,11,customers.length,customers.length+2,customers.length+4];
+  createLineChart("chart-customers", months.slice(0,10), [{
+    data: growth.slice(0,10), borderColor: c.accent3, backgroundColor: "rgba(34,201,160,0.08)",
+    fill: true, tension: 0.4, pointRadius: 4, pointBackgroundColor: c.accent3
+  }]);
+
+  // Upcoming list
+  const ul = document.getElementById("upcoming-list");
+  const sorted = bookings.sort((a,b) => new Date(a.date)-new Date(b.date)).slice(0,5);
+  if (!sorted.length) { ul.innerHTML = "<div style='color:var(--text2);font-size:14px'>No upcoming bookings.</div>"; return; }
+  ul.innerHTML = sorted.map(b => `
+    <div class="upcoming-item">
+      <div class="upcoming-dot"></div>
+      <div style="flex:1">
+        <div style="font-weight:600;font-size:14px">${b.customerName}</div>
+        <div style="font-size:12px;color:var(--text2)">${b.service} · ${b.date} at ${b.time}</div>
+      </div>
+      <span class="badge badge-${b.status==='confirmed'?'success':b.status==='pending'?'warn':'danger'}">${b.status}</span>
+    </div>
+  `).join("");
+}
+
+// ===== BOOKINGS =====
+let allBookings = [];
+async function loadBookings() {
+  allBookings = await window.firebaseAuth.getBookings();
+  renderBookings();
+}
+function renderBookings() {
+  const list = document.getElementById("bookings-list");
+  if (!allBookings.length) { list.innerHTML = "<div class='card' style='color:var(--text2);text-align:center;padding:32px'>No bookings yet. Add your first one above!</div>"; return; }
+  list.innerHTML = allBookings.map(b => `
+    <div class="booking-item">
+      <div style="width:44px;height:44px;border-radius:10px;background:rgba(79,126,248,0.1);display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0">📅</div>
+      <div class="booking-info">
+        <div class="booking-name">${b.customerName}</div>
+        <div class="booking-meta">${b.service} · ${b.date} at ${b.time||'—'}</div>
+      </div>
+      <span class="badge badge-${b.status==='confirmed'?'success':b.status==='pending'?'warn':'danger'}">${b.status}</span>
+      <div class="booking-actions">
+        <button class="btn btn-icon btn-sm" onclick="deleteBooking('${b.id}')" title="Delete">🗑️</button>
+      </div>
+    </div>
+  `).join("");
+}
+async function addBooking() {
+  const name = document.getElementById("bk-name").value.trim();
+  const service = document.getElementById("bk-service").value.trim();
+  const date = document.getElementById("bk-date").value;
+  const time = document.getElementById("bk-time").value;
+  const status = document.getElementById("bk-status").value;
+  if (!name || !service || !date) { toast("Please fill in Customer Name, Service, and Date.", "error"); return; }
+  await window.firebaseAuth.addBooking({ customerName:name, service, date, time, status });
+  ["bk-name","bk-service","bk-date","bk-time"].forEach(id => document.getElementById(id).value="");
+  toast("Booking added!", "success");
+  loadBookings();
+}
+async function deleteBooking(id) {
+  await window.firebaseAuth.deleteBooking(id);
+  allBookings = allBookings.filter(b => b.id !== id);
+  renderBookings();
+  toast("Booking deleted.", "info");
+}
+
+// ===== CUSTOMERS =====
+let allCustomers = [];
+async function loadCustomers() {
+  allCustomers = await window.firebaseAuth.getCustomers();
+  renderCustomers(allCustomers);
+}
+function renderCustomers(list) {
+  const grid = document.getElementById("customers-grid");
+  if (!list.length) { grid.innerHTML = "<div class='card' style='color:var(--text2);text-align:center;padding:32px;grid-column:1/-1'>No customers yet. Add your first one!</div>"; return; }
+  grid.innerHTML = list.map(c => `
+    <div class="customer-card">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start">
+        <div class="customer-avatar">${(c.name||"?").charAt(0).toUpperCase()}</div>
+        <button class="btn btn-icon btn-sm" onclick="deleteCustomer('${c.id}')" title="Delete">🗑️</button>
+      </div>
+      <div class="customer-name">${c.name}</div>
+      <div class="customer-contact">${c.contact||''}</div>
+      <div class="customer-contact">${c.phone||''}</div>
+      ${c.notes ? `<div class="customer-notes">${c.notes}</div>` : ""}
+    </div>
+  `).join("");
+}
+function filterCustomers() {
+  const q = document.getElementById("customer-search").value.toLowerCase();
+  renderCustomers(allCustomers.filter(c => (c.name||"").toLowerCase().includes(q) || (c.contact||"").toLowerCase().includes(q)));
+}
+function openCustomerForm() { openModal("customer"); }
+async function saveCustomer() {
+  const name = document.getElementById("cust-name").value.trim();
+  const contact = document.getElementById("cust-email").value.trim();
+  const phone = document.getElementById("cust-phone").value.trim();
+  const notes = document.getElementById("cust-notes").value.trim();
+  if (!name) { toast("Customer name is required.", "error"); return; }
+  await window.firebaseAuth.addCustomer({ name, contact, phone, notes });
+  ["cust-name","cust-email","cust-phone","cust-notes"].forEach(id => document.getElementById(id).value="");
+  closeModal("customer");
+  toast("Customer added!", "success");
+  loadCustomers();
+}
+async function deleteCustomer(id) {
+  await window.firebaseAuth.deleteCustomer(id);
+  allCustomers = allCustomers.filter(c => c.id !== id);
+  renderCustomers(allCustomers);
+  toast("Customer removed.", "info");
+}
+
+// ===== CALENDAR =====
+let calDate = new Date();
+let allEvents = [];
+async function initCalendar() {
+  allEvents = await window.firebaseAuth.getEvents();
+  renderCalendar();
+  renderEventsList();
+}
+function changeMonth(dir) { calDate.setMonth(calDate.getMonth()+dir); renderCalendar(); }
+function renderCalendar() {
+  const y = calDate.getFullYear(), m = calDate.getMonth();
+  const months = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+  document.getElementById("cal-month-label").textContent = months[m] + " " + y;
+  const firstDay = new Date(y, m, 1).getDay();
+  const daysInMonth = new Date(y, m+1, 0).getDate();
+  const today = new Date();
+  const grid = document.getElementById("cal-grid");
+  const labels = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(d => `<div class="cal-day-label">${d}</div>`).join("");
+  let cells = "";
+  // Previous month padding
+  const prevDays = new Date(y, m, 0).getDate();
+  for (let i = firstDay-1; i >= 0; i--) {
+    cells += `<div class="cal-day other-month"><div class="day-num">${prevDays-i}</div></div>`;
+  }
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dateStr = `${y}-${String(m+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
+    const isToday = today.getFullYear()===y && today.getMonth()===m && today.getDate()===d;
+    const hasEv = allEvents.some(e => e.date === dateStr);
+    cells += `<div class="cal-day${isToday?" today":""}" onclick="calDayClick('${dateStr}')">
+      <div class="day-num">${d}</div>
+      ${hasEv ? '<div class="cal-event-dot"></div>' : ''}
+    </div>`;
+  }
+  grid.innerHTML = labels + cells;
+}
+function calDayClick(date) {
+  document.getElementById("ev-date").value = date;
+  const evs = allEvents.filter(e => e.date === date);
+  if (evs.length) toast(`${evs.length} event(s) on ${date}`, "info");
+}
+function renderEventsList() {
+  const list = document.getElementById("events-list");
+  if (!allEvents.length) { list.innerHTML = "<div style='color:var(--text2);font-size:14px'>No events yet.</div>"; return; }
+  const sorted = [...allEvents].sort((a,b) => new Date(a.date)-new Date(b.date));
+  list.innerHTML = sorted.map(e => `
+    <div class="upcoming-item" style="margin-bottom:10px">
+      <div class="upcoming-dot"></div>
+      <div style="flex:1">
+        <div style="font-weight:600;font-size:14px">${e.title}</div>
+        <div style="font-size:12px;color:var(--text2)">${e.date} ${e.time?'at '+e.time:''} ${e.description?'· '+e.description:''}</div>
+      </div>
+      <button class="btn btn-icon btn-sm" onclick="deleteEvent('${e.id}')">🗑️</button>
+    </div>
+  `).join("");
+}
+async function addEvent() {
+  const title = document.getElementById("ev-title").value.trim();
+  const date = document.getElementById("ev-date").value;
+  const time = document.getElementById("ev-time").value;
+  const description = document.getElementById("ev-desc").value.trim();
+  if (!title || !date) { toast("Event title and date are required.", "error"); return; }
+  await window.firebaseAuth.addEvent({ title, date, time, description });
+  ["ev-title","ev-date","ev-time","ev-desc"].forEach(id => document.getElementById(id).value="");
+  allEvents = await window.firebaseAuth.getEvents();
+  renderCalendar(); renderEventsList();
+  toast("Event added!", "success");
+}
+async function deleteEvent(id) {
+  await window.firebaseAuth.deleteEvent(id);
+  allEvents = allEvents.filter(e => e.id !== id);
+  renderCalendar(); renderEventsList();
+  toast("Event removed.", "info");
+}
+
+// ===== ANALYTICS =====
+async function loadAnalytics() {
+  const [bookings, customers] = await Promise.all([
+    window.firebaseAuth.getBookings(),
+    window.firebaseAuth.getCustomers()
+  ]);
+  document.getElementById("an-revenue").textContent = "$" + (bookings.length * 95).toLocaleString();
+  document.getElementById("an-avg").textContent = Math.ceil(bookings.length / 4);
+  const c = getChartColors();
+  const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct"];
+  const bData = [2,4,3,6,5,8,7,bookings.length+2,bookings.length+1,bookings.length];
+  createLineChart("chart-analytics-bookings", months, [{
+    label:"Bookings", data:bData, borderColor:c.accent, backgroundColor:"rgba(79,126,248,0.08)",
+    fill:true, tension:0.4, pointRadius:4, pointBackgroundColor:c.accent
+  }], {legend:false});
+
+  // Service distribution
+  const serviceMap = {};
+  bookings.forEach(b => { serviceMap[b.service||"Other"] = (serviceMap[b.service||"Other"]||0)+1; });
+  const svLabels = Object.keys(serviceMap).length ? Object.keys(serviceMap) : ["Consultation","Workshop","Strategy"];
+  const svData = Object.keys(serviceMap).length ? Object.values(serviceMap) : [3,2,1];
+  createDoughnutChart("chart-services", svLabels, svData, ["#4f7ef8","#7c5cbf","#22c9a0","#f59e0b","#f05252"]);
+
+  // Revenue trend
+  const revData = bData.map((v,i) => v * 95 + (i*50));
+  createLineChart("chart-revenue", months, [{
+    label:"Revenue", data:revData, borderColor:c.accent3, backgroundColor:"rgba(34,201,160,0.08)",
+    fill:true, tension:0.4, pointRadius:4, pointBackgroundColor:c.accent3
+  }], {legend:false});
+
+  // Customer acquisition
+  const acqData = [1,2,2,3,4,5,customers.length-2,customers.length-1,customers.length,customers.length+1];
+  createBarChart("chart-acquisition", months, [{
+    data:acqData, backgroundColor:"rgba(124,92,191,0.15)", borderColor:c.accent2,
+    borderWidth:2, borderRadius:6
+  }], {legend:false});
+
+  // Insight text
+  const trend = bookings.length > 3 ? "growing steadily" : "just getting started";
+  document.getElementById("analytics-insight").innerHTML = `<strong>📊 Business Insight:</strong> Your business is ${trend} with ${bookings.length} total booking${bookings.length!==1?"s":""} and ${customers.length} customer${customers.length!==1?"s":""} in the system. Estimated revenue of <strong>$${(bookings.length*95).toLocaleString()}</strong>. ${bookings.length < 5 ? "💡 Tip: Focus on building your first 10 bookings — offer a first-time discount to attract new clients." : "✅ Great traction! Consider a loyalty program to retain your existing customers and boost repeat bookings."}`;
+}
+
+// ===== FILE INSIGHTS =====
+let fileChart = null;
+function handleDragOver(e) { e.preventDefault(); document.getElementById("upload-zone").classList.add("drag"); }
+function handleDragLeave() { document.getElementById("upload-zone").classList.remove("drag"); }
+function handleDrop(e) {
+  e.preventDefault(); document.getElementById("upload-zone").classList.remove("drag");
+  const file = e.dataTransfer.files[0];
+  if (file) processFile(file);
+}
+function handleFileUpload(e) { const file = e.target.files[0]; if (file) processFile(file); }
+function processFile(file) {
+  document.getElementById("file-name").textContent = file.name;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    const data = new Uint8Array(e.target.result);
+    const wb = XLSX.read(data, { type:"array" });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const json = XLSX.utils.sheet_to_json(ws, { header:1 });
+    renderFileTable(json);
+    generateFileInsights(json, file.name);
+    document.getElementById("file-preview").classList.remove("hidden");
+  };
+  reader.readAsArrayBuffer(file);
+}
+function renderFileTable(data) {
+  const table = document.getElementById("file-table");
+  const rows = data.slice(0, 20);
+  if (!rows.length) { table.innerHTML = "<tr><td>No data found</td></tr>"; return; }
+  const headers = rows[0];
+  let html = "<thead><tr>" + headers.map(h => `<th>${h||""}</th>`).join("") + "</tr></thead><tbody>";
+  rows.slice(1).forEach(row => { html += "<tr>" + headers.map((_,i) => `<td>${row[i]!==undefined?row[i]:""}</td>`).join("") + "</tr>"; });
+  html += "</tbody>";
+  table.innerHTML = html;
+  // Try to chart numeric columns
+  tryChartFile(data);
+}
+function tryChartFile(data) {
+  if (data.length < 3) return;
+  const headers = data[0];
+  const numCols = [];
+  headers.forEach((h,i) => {
+    const vals = data.slice(1,6).map(r=>r[i]);
+    if (vals.every(v => v!==undefined && !isNaN(Number(v)))) numCols.push(i);
+  });
+  if (numCols.length === 0) return;
+  const labels = data.slice(1,11).map(r => r[0]||"");
+  const colIdx = numCols[0];
+  const values = data.slice(1,11).map(r => Number(r[colIdx])||0);
+  const wrap = document.getElementById("file-chart-wrap");
+  wrap.style.display = "block";
+  destroyChart("chart-file");
+  const c = getChartColors();
+  const ctx = document.getElementById("chart-file");
+  activeCharts["chart-file"] = new Chart(ctx, {
+    type:"bar",
+    data: { labels, datasets:[{ label:headers[colIdx]||"Value", data:values, backgroundColor:"rgba(79,126,248,0.2)", borderColor:c.accent, borderWidth:2, borderRadius:6 }] },
+    options: { responsive:true, maintainAspectRatio:false, plugins:{legend:{display:true,labels:{color:c.text, font:{family:"DM Sans"}}}}, scales:{ x:{grid:{color:c.grid},ticks:{color:c.text}}, y:{grid:{color:c.grid},ticks:{color:c.text},beginAtZero:true} } }
+  });
+}
+function generateFileInsights(data, filename) {
+  const rows = data.length - 1;
+  const cols = (data[0]||[]).length;
+  const headers = data[0]||[];
+  const numericCols = [];
+  headers.forEach((h,i) => {
+    const vals = data.slice(1).map(r=>r[i]).filter(v=>v!==undefined&&!isNaN(Number(v)));
+    if (vals.length > rows*0.5) {
+      const nums = vals.map(Number);
+      numericCols.push({ name:h, sum:nums.reduce((a,b)=>a+b,0), avg:nums.reduce((a,b)=>a+b,0)/nums.length, max:Math.max(...nums), min:Math.min(...nums) });
+    }
+  });
+  let insightsHTML = `<h4>📊 File Analysis: ${filename}</h4><ul>
+    <li>${rows} rows of data across ${cols} columns detected</li>
+    <li>Headers: ${headers.slice(0,6).join(", ")}${headers.length>6?"...":""}</li>`;
+  numericCols.forEach(nc => {
+    insightsHTML += `<li><strong>${nc.name}:</strong> Total = ${nc.sum.toFixed(2)}, Avg = ${nc.avg.toFixed(2)}, Max = ${nc.max}, Min = ${nc.min}</li>`;
+  });
+  if (numericCols.length === 0) insightsHTML += `<li>No numeric columns detected for statistical analysis</li>`;
+  insightsHTML += `<li>💡 Trend: ${rows > 20 ? "Large dataset — consider focusing on top 20% of records for key insights." : "Compact dataset — all data points are visible and comparable."}</li>`;
+  insightsHTML += "</ul>";
+  document.getElementById("file-insights").innerHTML = insightsHTML;
+}
+function clearFile() {
+  document.getElementById("file-preview").classList.add("hidden");
+  document.getElementById("file-input").value = "";
+  document.getElementById("file-chart-wrap").style.display = "none";
+  destroyChart("chart-file");
+}
+
+// ===== AI ASSISTANT =====
+let chatHistory = [];
+async function sendChatMessage() {
+  const input = document.getElementById("chat-input");
+  const msg = input.value.trim();
+  if (!msg) return;
+  input.value = ""; autoResize(input);
+  appendChatMsg("user", msg);
+  chatHistory.push({ role:"user", content:msg });
+  showTyping();
+  const reply = await callAI(msg);
+  hideTyping();
+  appendChatMsg("ai", reply);
+  chatHistory.push({ role:"assistant", content:reply });
+  scrollChatToBottom();
+}
+function sendSuggestion(el) {
+  document.getElementById("chat-input").value = el.textContent.replace(/^[^\w\s]*\s*/,"").trim();
+  sendChatMessage();
+}
+function handleChatKey(e) { if (e.key==="Enter" && !e.shiftKey) { e.preventDefault(); sendChatMessage(); }}
+function autoResize(el) { el.style.height="auto"; el.style.height=Math.min(el.scrollHeight,120)+"px"; }
+function appendChatMsg(role, text) {
+  const msgs = document.getElementById("chat-messages");
+  const div = document.createElement("div");
+  div.className = `chat-msg ${role}`;
+  div.innerHTML = `<div class="chat-avatar">${role==="user"?"U":"🤖"}</div><div class="chat-bubble">${formatAIText(text)}</div>`;
+  msgs.appendChild(div);
+  scrollChatToBottom();
+}
+function formatAIText(text) {
+  return text.replace(/\*\*(.*?)\*\*/g,"<strong>$1</strong>").replace(/\n/g,"<br>");
+}
+let typingEl = null;
+function showTyping() {
+  const msgs = document.getElementById("chat-messages");
+  typingEl = document.createElement("div");
+  typingEl.className = "chat-msg ai";
+  typingEl.innerHTML = `<div class="chat-avatar">🤖</div><div class="chat-bubble"><div class="typing-indicator"><div class="typing-dot"></div><div class="typing-dot"></div><div class="typing-dot"></div></div></div>`;
+  msgs.appendChild(typingEl);
+  scrollChatToBottom();
+}
+function hideTyping() { if (typingEl) { typingEl.remove(); typingEl=null; }}
+function scrollChatToBottom() { const m = document.getElementById("chat-messages"); if (m) m.scrollTop = m.scrollHeight; }
+
+async function callAI(userMsg) {
+  try {
+    const [bookings, customers, events] = await Promise.all([
+      window.firebaseAuth.getBookings(),
+      window.firebaseAuth.getCustomers(),
+      window.firebaseAuth.getEvents()
+    ]);
+    const bizName = window._getBusinessName ? window._getBusinessName() : "My Business";
+    const context = `You are a friendly, expert business advisor for "${bizName}". 
+Business data: ${bookings.length} bookings, ${customers.length} customers, ${events.length} calendar events.
+Upcoming bookings: ${bookings.slice(0,3).map(b=>`${b.customerName} on ${b.date} for ${b.service}`).join("; ")||"none"}.
+Upcoming events: ${events.slice(0,3).map(e=>`${e.title} on ${e.date}`).join("; ")||"none"}.
+Give concise, actionable business advice. Be encouraging and professional.`;
+
+    if (!OPENROUTER_API_KEY || OPENROUTER_API_KEY === "PASTE_YOUR_KEY_HERE") {
+      // Demo AI responses
+      return generateDemoAIResponse(userMsg, { bookings, customers, events, bizName });
+    }
+
+    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${OPENROUTER_API_KEY}`,
+        "HTTP-Referer": window.location.href,
+        "X-Title": "BizCore Business Dashboard"
+      },
+      body: JSON.stringify({
+        model: AI_MODEL,
+        messages: [
+          { role:"system", content:context },
+          ...chatHistory.slice(-8),
+          { role:"user", content:userMsg }
+        ]
+      })
+    });
+    const data = await res.json();
+    return data.choices?.[0]?.message?.content || "I couldn't generate a response. Please try again.";
+  } catch(e) {
+    return "⚠️ Connection error. In demo mode, here's a tip: Focus on booking consistency — aim for at least 2 new bookings per week to build momentum!";
+  }
+}
+
+function generateDemoAIResponse(msg, { bookings, customers, events, bizName }) {
+  const lower = msg.toLowerCase();
+  if (lower.includes("event") || lower.includes("calendar") || lower.includes("upcoming")) {
+    const evList = events.length ? events.slice(0,3).map(e=>`**${e.title}** on ${e.date}${e.time?` at ${e.time}`:""}`).join(", ") : "No upcoming events";
+    return `📅 Here's what's on your calendar for **${bizName}**:\n\n${evList}\n\nI'd recommend adding buffer time between events so you can prepare properly. Would you like suggestions on how to structure your schedule?`;
+  }
+  if (lower.includes("marketing") || lower.includes("promote")) {
+    return `📣 Great marketing ideas for **${bizName}**:\n\n1. **Referral Program** — Offer existing customers 10% off for referring a friend\n2. **Social Proof** — Ask happy customers for Google/social reviews\n3. **Email Campaign** — Send a monthly newsletter with tips relevant to your service\n4. **Limited Offer** — "Book this week, get priority scheduling" creates urgency\n5. **Local SEO** — Make sure your Google Business Profile is fully optimized\n\nWhich of these would you like to explore further?`;
+  }
+  if (lower.includes("improve") || lower.includes("grow") || lower.includes("growth")) {
+    return `🚀 Here are my top growth strategies for your business:\n\n1. **Increase booking frequency** — With ${bookings.length} bookings, aim for 20% growth next month by following up with past clients\n2. **Upsell existing customers** — ${customers.length} customers already trust you — offer premium service tiers\n3. **Automate reminders** — Use the notification system to reduce no-shows by 40%\n4. **Optimize peak hours** — Analyze when most bookings happen and focus marketing then\n5. **Customer loyalty program** — Reward repeat clients with exclusive perks\n\nWould you like a detailed action plan for any of these?`;
+  }
+  if (lower.includes("booking") || lower.includes("appointment")) {
+    return `📅 You currently have **${bookings.length} bookings** in the system.\n\nHere's how to maximize them:\n• **Confirmation messages** — Always confirm 24 hours before\n• **Cancellation policy** — Having one reduces last-minute cancellations by ~30%\n• **Optimal scheduling** — Leave 15-min gaps between appointments for preparation\n• **Follow-up** — After each booking, send a satisfaction check-in\n\nWould you like tips on filling empty slots?`;
+  }
+  if (lower.includes("customer") || lower.includes("client")) {
+    return `👥 You have **${customers.length} customers** in your CRM.\n\n**To retain and grow your customer base:**\n1. Reach out to customers you haven't booked in 30+ days with a "We miss you" offer\n2. Segment customers by booking frequency — reward your top 20%\n3. Add personal notes in the CRM after each interaction\n4. Send value-add content (tips, insights) between bookings to stay top-of-mind\n\nCustomers who feel remembered are 5x more likely to return. Want a retention email template?`;
+  }
+  return `💼 Great question! As your AI business advisor for **${bizName}**, here's my take:\n\nYou have a solid foundation with ${bookings.length} bookings and ${customers.length} customers. My top 3 recommendations right now:\n\n1. **Consistency is key** — Regular engagement with customers builds loyalty\n2. **Data-driven decisions** — Use the Analytics tab to spot your best-performing services\n3. **Always be booking** — Every interaction is an opportunity to schedule the next session\n\nWhat specific area of your business would you like to focus on?`;
+}
+
+// ===== NOTIFICATIONS =====
+let notifRead = new Set(JSON.parse(localStorage.getItem("notifRead")||"[]"));
+function buildNotifications() {
+  const badge = document.getElementById("notif-badge");
+  const unread = 3 - notifRead.size;
+  badge.textContent = unread > 0 ? unread : "";
+  badge.style.display = unread > 0 ? "inline" : "none";
+}
+async function loadNotifications() {
+  const [bookings, events] = await Promise.all([
+    window.firebaseAuth.getBookings(),
+    window.firebaseAuth.getEvents()
+  ]);
+  const notifs = [
+    { id:"n1", icon:"📅", title:"Upcoming booking: " + (bookings[0]?.customerName||"client"), time:"Today", color:"rgba(79,126,248,0.1)" },
+    { id:"n2", icon:"🔔", title:"Reminder: Follow up with new leads", time:"2 hours ago", color:"rgba(245,158,11,0.1)" },
+    { id:"n3", icon:"📊", title:"Weekly performance report is ready", time:"Yesterday", color:"rgba(34,201,160,0.1)" },
+    { id:"n4", icon:"👥", title:"New customer added to CRM", time:"2 days ago", color:"rgba(124,92,191,0.1)" },
+    { id:"n5", icon:"💡", title:"AI tip: Optimize your Monday schedule", time:"3 days ago", color:"rgba(79,126,248,0.1)" },
+  ];
+  const list = document.getElementById("notif-list");
+  list.innerHTML = notifs.map(n => `
+    <div class="notif-item ${notifRead.has(n.id)?"":"unread"}" onclick="markRead('${n.id}',this)">
+      <div class="notif-icon-wrap" style="background:${n.color}">${n.icon}</div>
+      <div class="notif-content">
+        <div class="notif-title">${n.title}</div>
+        <div class="notif-time">${n.time}</div>
+      </div>
+      ${!notifRead.has(n.id) ? '<span class="badge badge-blue">New</span>' : ''}
+    </div>
+  `).join("");
+}
+function markRead(id, el) {
+  notifRead.add(id);
+  localStorage.setItem("notifRead", JSON.stringify([...notifRead]));
+  el.classList.remove("unread");
+  el.querySelector(".badge")?.remove();
+  buildNotifications();
+}
+function markAllRead() {
+  ["n1","n2","n3","n4","n5"].forEach(id => notifRead.add(id));
+  localStorage.setItem("notifRead", JSON.stringify([...notifRead]));
+  document.querySelectorAll(".notif-item").forEach(el => { el.classList.remove("unread"); el.querySelector(".badge")?.remove(); });
+  buildNotifications();
+  toast("All notifications marked as read.", "success");
+}
+
+// ===== SETTINGS =====
+async function updateBizName() {
+  const name = document.getElementById("settings-biz-name").value.trim();
+  if (!name) { toast("Please enter a business name.", "error"); return; }
+  await window.firebaseAuth.updateBusinessName(name);
+  toast("Business name updated!", "success");
+}
+
+// ===== INIT =====
+window.addEventListener("load", () => {
+  if (window.DEMO_MODE) {
+    showLanding();
+  }
+});
+</script>
+</body>
+</html>
